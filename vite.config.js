@@ -19,7 +19,7 @@ const elementStyles = readdirSync(elementComponents, { withFileTypes: true })
 export default defineConfig({
   plugins: [
     vue(),
-    vueDevTools(),
+    process.env.VITE_BOOM_SANDBOX !== 'true' && vueDevTools(),
     AutoImport({ resolvers: [ElementPlusResolver()], dts: false }),
     Components({ resolvers: [ElementPlusResolver()], dts: false }),
   ],
@@ -61,3 +61,4 @@ export default defineConfig({
     },
   },
 })
+

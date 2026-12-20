@@ -58,7 +58,12 @@ async function loadBoard(dimension) {
   loading.value = true
   try {
     const response = await getModelLeaderboard(dimension)
-    if (current === requestVersion) board.value = response.data
+    if(current!==requestVersion)return
+    if(!response.data?.items?.length && import.meta.env.VITE_BOOM_SANDBOX==='true'){
+      const archive=(await import('../data/arena-snapshot.json')).default
+      const rows=archive[({text:'text_style_control',search:'search_style_control',vision:'vision_style_control'})[dimension]||dimension]
+      if(current===requestVersion&&rows?.length)board.value={items:rows,status:'local',sourceDate:rows[0].date,metric:dimension==='agent'?'IPS 分数':'Arena Score'}
+    }else board.value=response.data
   } catch {
     if (current === requestVersion) {
       board.value = null
@@ -76,15 +81,14 @@ watch(active, loadBoard, { immediate: true })
   <section class="leaderboard-page">
     <header class="leaderboard-hero surface">
       <div class="hero-copy">
-        <span class="eyebrow">MODEL WATCH / INDEPENDENT EVALUATION</span>
-        <h1>AI 模型榜单<span class="hero-dot">.</span></h1>
-        <p>从不同任务看模型表现。按官方发布结果更新，分数与名次均来自 Arena，不由本站生成。</p>
+        <h1>Arena 模型排名</h1>
+        <p>切换任务，比较模型得分。</p>
         <div class="hero-links">
           <a href="https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset" target="_blank" rel="noopener noreferrer">
             查看数据源 <AppIcon name="external" :size="14" />
           </a>
           <a href="https://artificialanalysis.ai/leaderboards/models" target="_blank" rel="noopener noreferrer">
-            看 Artificial Analysis 综合评测 <AppIcon name="external" :size="14" />
+            综合评测 · Artificial Analysis <AppIcon name="external" :size="14" />
           </a>
         </div>
       </div>
@@ -115,7 +119,7 @@ watch(active, loadBoard, { immediate: true })
         <h2>{{ selected?.name }}排行</h2>
       </div>
       <div class="board-dates" v-if="board">
-        <span :class="['freshness', board.status]">{{ board.status === 'stale' ? '同步失败 · 历史快照' : board.status === 'available' ? '已同步' : '暂无成功快照' }}</span>
+        <span :class="['freshness', board.status]">{{ board.status === 'local' ? '本地快照' : board.status === 'stale' ? '同步失败 · 历史快照' : board.status === 'available' ? '已同步' : '暂无成功快照' }}</span>
         <span v-if="board.sourceDate">上游榜单日期 {{ board.sourceDate }}</span>
         <span v-if="syncTime(board.lastSuccessfulSyncAt || board.checkedAt)">本站上次成功同步 {{ syncTime(board.lastSuccessfulSyncAt || board.checkedAt) }}</span>
       </div>

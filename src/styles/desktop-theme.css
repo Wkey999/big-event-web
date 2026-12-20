@@ -1,0 +1,401 @@
+/* BOOM Desktop Unified Editorial Theme (Light & Dark)
+ * Single source of truth for surface elevation, typography, controls, and workspace cohesion.
+ */
+
+:root {
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  /* Light palette — Editorial Paper & Crisp Slate */
+  --bg: #f5f7fb;
+  --page: #f5f7fb;
+  --sidebar-bg: #ffffff;
+  --surface: #ffffff;
+  --surface-subtle: #f1f4f9;
+  --surface-hover: #eef2f8;
+  --paper: #ffffff;
+  --paper-solid: #ffffff;
+  --card: #ffffff;
+  --pane: #f8fafc;
+
+  --ink: #0f172a;
+  --ink-soft: #1e293b;
+  --fg: #0f172a;
+  --text: #334155;
+  --sub: #475569;
+  --muted: #64748b;
+
+  --line: rgba(15, 23, 42, 0.08);
+  --line-strong: rgba(15, 23, 42, 0.14);
+  --border: rgba(15, 23, 42, 0.08);
+
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-soft: rgba(37, 99, 235, 0.09);
+  --accent-ring: rgba(37, 99, 235, 0.24);
+  --brand: #2563eb;
+  --brand-dark: #1d4ed8;
+  --brand-light: #e8f0ff;
+  --tint: rgba(37, 99, 235, 0.09);
+  --soft: rgba(37, 99, 235, 0.08);
+  --soft-ink: rgba(15, 23, 42, 0.045);
+
+  --danger: #e11d48;
+  --success: #059669;
+
+  --topbar-bg: rgba(245, 247, 251, 0.84);
+  --glass-bg: rgba(255, 255, 255, 0.92);
+  --glass-bg-strong: #ffffff;
+  --glass-bg-subtle: #f8fafc;
+  --glass-border: 1px solid rgba(15, 23, 42, 0.08);
+  --glass-outline: 1px solid rgba(15, 23, 42, 0.08);
+  --glass-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px -12px rgba(15, 23, 42, 0.08);
+  --glass-shadow-hover: 0 4px 12px rgba(15, 23, 42, 0.06), 0 16px 32px -12px rgba(15, 23, 42, 0.12);
+  --sky: none;
+
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-sm: 0 2px 8px -2px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-md: 0 12px 30px -10px rgba(15, 23, 42, 0.10), 0 2px 6px rgba(15, 23, 42, 0.04);
+
+  --el-color-primary: #2563eb;
+  --el-bg-color: #ffffff;
+  --el-bg-color-overlay: #ffffff;
+  --el-fill-color-blank: #ffffff;
+  --el-fill-color-light: #f1f5f9;
+  --el-text-color-primary: #0f172a;
+  --el-text-color-regular: #334155;
+  --el-text-color-secondary: #64748b;
+  --el-border-color: rgba(15, 23, 42, 0.12);
+  --el-border-color-light: rgba(15, 23, 42, 0.08);
+}
+
+:root.boom-dark {
+  color-scheme: dark;
+
+  /* Dark palette — Deep Midnight Slate (Linear / Raycast caliber) */
+  --bg: #0b111e;
+  --page: #0b111e;
+  --sidebar-bg: #0f1728;
+  --surface: #131d31;
+  --surface-subtle: #18253d;
+  --surface-hover: #1e2d49;
+  --paper: #131d31;
+  --paper-solid: #131d31;
+  --card: #131d31;
+  --pane: #17233a;
+
+  --ink: #f1f5f9;
+  --ink-soft: #e2e8f0;
+  --fg: #f1f5f9;
+  --text: #cbd5e1;
+  --sub: #cbd5e1;
+  --muted: #8b9bb4;
+
+  --line: rgba(148, 163, 184, 0.12);
+  --line-strong: rgba(148, 163, 184, 0.20);
+  --border: rgba(148, 163, 184, 0.12);
+
+  --accent: #5b9bff;
+  --accent-hover: #7bb0ff;
+  --accent-soft: rgba(91, 155, 255, 0.14);
+  --accent-ring: rgba(91, 155, 255, 0.32);
+  --brand: #5b9bff;
+  --brand-dark: #80b3ff;
+  --brand-light: #1a2d4d;
+  --tint: rgba(91, 155, 255, 0.15);
+  --soft: rgba(91, 155, 255, 0.13);
+  --soft-ink: rgba(241, 245, 249, 0.06);
+
+  --danger: #fb7185;
+  --success: #34d399;
+
+  --topbar-bg: rgba(11, 17, 30, 0.84);
+  --glass-bg: rgba(19, 29, 49, 0.92);
+  --glass-bg-strong: #131d31;
+  --glass-bg-subtle: #18253d;
+  --glass-border: 1px solid rgba(148, 163, 184, 0.13);
+  --glass-outline: 1px solid rgba(148, 163, 184, 0.13);
+  --glass-shadow: 0 2px 6px rgba(0, 0, 0, 0.24), 0 12px 32px -12px rgba(0, 0, 0, 0.42);
+  --glass-shadow-hover: 0 8px 24px rgba(0, 0, 0, 0.36), 0 0 0 1px rgba(91, 155, 255, 0.22);
+  --sky: none;
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --shadow-sm: 0 4px 14px -4px rgba(0, 0, 0, 0.34);
+  --shadow-md: 0 16px 36px -12px rgba(0, 0, 0, 0.52);
+
+  --el-color-primary: #3b82f6;
+  --el-bg-color: #131d31;
+  --el-bg-color-overlay: #162238;
+  --el-fill-color-blank: #131d31;
+  --el-fill-color-light: #1c2a44;
+  --el-text-color-primary: #f1f5f9;
+  --el-text-color-regular: #cbd5e1;
+  --el-text-color-secondary: #8b9bb4;
+  --el-border-color: rgba(148, 163, 184, 0.20);
+  --el-border-color-light: rgba(148, 163, 184, 0.12);
+}
+
+html,
+html body {
+  min-width: 0;
+  background: var(--bg);
+  background-image: none;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Unified surface & cards across all routes */
+html body :is(.surface, .el-card) {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: var(--shadow-xs);
+  backdrop-filter: none;
+}
+
+html body :is(.el-dialog, .el-drawer) {
+  background: var(--surface) !important;
+  border: 1px solid var(--line-strong) !important;
+  border-radius: 18px;
+  box-shadow: var(--shadow-md);
+}
+
+html body .el-dialog .el-dialog__title {
+  color: var(--ink) !important;
+  font-weight: 700;
+}
+
+html body .el-dropdown-menu {
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  padding: 5px;
+  box-shadow: var(--shadow-md);
+}
+
+html body .el-dropdown-menu__item {
+  border-radius: 8px;
+  color: var(--ink);
+  font-size: 13.5px;
+  padding: 8px 14px;
+}
+
+html body .el-dropdown-menu__item:hover {
+  background: var(--surface-subtle);
+  color: var(--accent);
+}
+
+/* Shared route view polish */
+#app .route-view {
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 0 40px;
+  color: var(--ink);
+}
+
+#app :is(.route-view, .admin-main) .page-heading {
+  margin: 4px 0 22px;
+}
+
+#app .route-view .page-heading h1,
+#app .admin-main h1 {
+  font-size: 26px;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+
+#app :is(.route-view, .admin-main) :is(.button-primary, .button-electric, .button-electric-cta, .el-button--primary:not(.is-link)) {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #ffffff;
+  border-radius: 10px;
+  box-shadow: 0 1px 2px rgba(37, 99, 235, 0.24);
+}
+
+#app :is(.route-view, .admin-main) :is(.button-primary, .el-button--primary:not(.is-link)):hover {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+}
+
+/* Admin workspace polish */
+#app .admin-app {
+  display: grid;
+  grid-template-columns: 224px minmax(0, 1fr);
+  gap: 24px;
+  padding: 20px 28px 48px;
+  max-width: 1560px;
+  margin: 0 auto;
+  background: var(--bg);
+}
+
+#app .admin-app .admin-sidebar {
+  position: sticky;
+  top: 20px;
+  height: calc(100vh - 40px);
+  border-radius: 18px;
+  padding: 20px 14px;
+  background: var(--sidebar-bg);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-xs);
+  backdrop-filter: none;
+  gap: 4px;
+}
+
+#app .admin-app .admin-sidebar .brand-mark {
+  margin: 2px 10px 24px;
+  color: var(--ink);
+}
+
+#app .admin-app .admin-sidebar a:not(.brand-mark) {
+  font-size: 14px;
+  font-weight: 500;
+  border: 0;
+  padding: 10px 14px;
+  border-radius: 10px;
+  color: var(--sub);
+  background: transparent;
+  box-shadow: none;
+}
+
+#app .admin-app .admin-sidebar a:not(.brand-mark):hover {
+  background: var(--surface-subtle);
+  color: var(--ink);
+}
+
+#app .admin-app .admin-sidebar a.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 650;
+}
+
+#app .admin-app .admin-heading {
+  padding: 12px 18px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: var(--shadow-xs);
+  margin-bottom: 20px;
+}
+
+#app .admin-heading .admin-theme {
+  display: grid;
+  place-items: center;
+  margin-left: auto;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+/* Composer dialog & tables in light/dark */
+#app .creator-card .el-table,
+#app .admin-main .el-table {
+  --el-table-bg-color: var(--surface);
+  --el-table-tr-bg-color: var(--surface);
+  --el-table-header-bg-color: var(--surface-subtle);
+  --el-table-row-hover-bg-color: var(--surface-hover);
+  --el-table-text-color: var(--ink);
+  --el-table-header-text-color: var(--muted);
+  --el-table-border-color: var(--border);
+  border-radius: 12px;
+}
+
+body .composer-dialog.el-dialog {
+  --c-ink: var(--ink);
+  --c-muted: var(--muted);
+  --c-brand: var(--accent);
+  --c-line: var(--border);
+  background: var(--surface) !important;
+  color: var(--ink);
+  border: 1px solid var(--line-strong) !important;
+  border-radius: 20px;
+  width: min(920px, 90vw);
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+}
+
+body .composer-dialog .el-dialog__body {
+  overflow: auto;
+  min-height: 0;
+}
+
+body .composer-dialog .composer-editor {
+  --w-e-textarea-bg-color: var(--surface);
+  --w-e-textarea-color: var(--ink);
+  --w-e-toolbar-bg-color: var(--surface-subtle);
+  --w-e-toolbar-color: var(--ink);
+  --w-e-toolbar-active-bg-color: var(--accent-soft);
+  --w-e-toolbar-active-color: var(--accent);
+  --w-e-toolbar-border-color: var(--border);
+  --w-e-textarea-border-color: var(--border);
+}
+
+html.boom-dark body .composer-dialog .composer-editor .w-e-text-container,
+html.boom-dark body .composer-dialog .composer-editor [data-slate-editor] {
+  background: var(--surface);
+  color: var(--ink);
+}
+
+/* Reading partner open state: shift article left cleanly so partner drawer never covers text */
+@media (min-width: 921px) {
+  html body:has(.reading-partner[open]) .route-view .reading-page {
+    margin-inline: 0 auto;
+    width: calc(100% - min(392px, 34vw) - 24px);
+  }
+  html body:has(.reading-partner[open]) .route-view .reading-layout {
+    display: block;
+  }
+  html body:has(.reading-partner[open]) .route-view .reading-aside {
+    display: none;
+  }
+}
+
+/* Harmonize AiBriefingCard in dark & light themes */
+#app .settings-box .briefing-bar {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  box-shadow: none;
+  margin-bottom: 0;
+}
+
+#app .settings-box .briefing-badge {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+#app .settings-box .mode-pills {
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+#app .settings-box .mode-pills button.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: none;
+}
+
+#app .settings-box .mini-ref-chip {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--ink);
+}
+
+/* Reduced motion accessibility */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

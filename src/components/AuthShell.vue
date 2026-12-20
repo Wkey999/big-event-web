@@ -1,4 +1,5 @@
 <script setup>
+import { night } from '@/composables/useGlass'
 import BrandMark from './BrandMark.vue'
 </script>
 
@@ -6,31 +7,18 @@ import BrandMark from './BrandMark.vue'
   <div class="auth-page">
     <header>
       <BrandMark />
-      <span>关于 AI，关于科技，关于新的可能。</span>
+      <button type="button" class="text-action" @click="night=!night">{{night?'日间模式':'夜间模式'}}</button>
     </header>
     <main>
       <section class="auth-intro">
-        <span class="eyebrow">STAY CURIOUS · KEEP CREATING</span>
-        <h1>
-          好奇心，<br />
-          值得被看见<span>.</span>
-        </h1>
-        <p>
-          发现有意思的技术，记录亲手做过的实践。<br />
-          和同样好奇的人，一起把想法变成内容。
-        </p>
-        <div class="auth-art" aria-hidden="true">
-          <span>AI</span>
-          <i>IDEAS</i>
-          <b>↗</b>
-          <small>MAKE SOMETHING NEW</small>
-        </div>
+        <span>旅行 · 高山湖泊</span>
+        <h1>沿着湖岸，走进群山</h1>
       </section>
       <section class="auth-panel surface">
         <slot />
       </section>
     </main>
-    <footer>BOOM · 大事件　 /　 给每一个正在探索的人</footer>
+    <footer>BOOM · 内容社区</footer>
   </div>
 </template>
 
@@ -146,5 +134,11 @@ import BrandMark from './BrandMark.vue'
   font-size: 11.5px;
   color: var(--muted);
   letter-spacing: 1px;
+}
+@media(max-width:900px){
+  :global(body:has(.auth-page)){min-width:0}
+  .auth-page > main{display:block;margin:36px auto}
+  .auth-intro,.auth-page > header > span{display:none}
+  .auth-panel{padding:24px;width:100%;min-width:0}
 }
 </style>

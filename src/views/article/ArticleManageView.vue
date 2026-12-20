@@ -8,9 +8,44 @@ import { uploadImage } from '@/api/user'
 import { formatTime } from '@/utils/format'
 import { useRoute, useRouter } from 'vue-router'
 import { listMyArticles } from '@/api/article'
-import { listAdminArticles, getAdminArticle, updateAdminArticle, deleteAdminArticle } from '@/api/admin'
+import { sourceLink } from '@/utils/sourceLink'
+import { updateSourceSummary, listAdminArticles, getAdminArticle, updateAdminArticle, deleteAdminArticle } from '@/api/admin'
 import AppIcon from '@/components/AppIcon.vue'
 
+import { useUserStore } from '@/stores/user'
+const user = useUserStore()
+const mineOnly = ref(false)
+const desktop = window.matchMedia('(min-width: 1100px)')
+const wide = ref(desktop.matches)
+function syncDesktop() { wide.value = desktop.matches }
+onMounted(() => desktop.addEventListener('change', syncDesktop))
+onBeforeUnmount(() => desktop.removeEventListener('change', syncDesktop))
+const currentSource = ref(null)
+const summaryDraft = ref('')
+const savingSummary = ref(false)
+const summaryOpen = computed({
+  get: () => !!currentSource.value,
+  set: open => { if (!open) currentSource.value = null },
+})
+function reviewSource(row) {
+  currentSource.value = row
+  summaryDraft.value = row.summary || ''
+}
+async function saveSummary() {
+  const row = currentSource.value
+  if (!row || savingSummary.value || !summaryDraft.value.trim()) return
+  savingSummary.value = true
+  try {
+    await updateSourceSummary(row.id, row.summary || '', summaryDraft.value.trim())
+    currentSource.value = null
+    ElMessage.success('摘要已更新')
+    await loadArticles()
+  } catch {
+    // Preserve the editor's text if the record changed or the request failed.
+  } finally {
+    savingSummary.value = false
+  }
+}
 const route = useRoute()
 const router = useRouter()
 const adminView = computed(() => !!route.meta.admin)
@@ -20,6 +55,11 @@ const STATE_TEXT = { 0: '草稿', 1: '已发布' }
 
 const loading = ref(false)
 const articles = ref([])
+const phoneLayout = window.matchMedia('(max-width: 740px)')
+const compact = ref(phoneLayout.matches)
+const syncLayout = () => { compact.value = phoneLayout.matches }
+onMounted(() => phoneLayout.addEventListener('change', syncLayout))
+onBeforeUnmount(() => phoneLayout.removeEventListener('change', syncLayout))
 const total = ref(0)
 let listVersion = 0
 const categories = ref([])
@@ -87,6 +127,7 @@ async function loadArticles() {
   loading.value = true
   try {
     const params = { ...query }
+    if (adminView.value && mineOnly.value) params.authorId = user.userInfo.id
     if (adminView.value) params.state = query.state === '草稿' ? 0 : query.state === '已发布' ? 1 : undefined
     const res = await (adminView.value ? listAdminArticles(params) : listMyArticles(params))
     if (current !== listVersion) return
@@ -114,6 +155,8 @@ function handleSearch() {
 }
 
 function handleReset() {
+  mineOnly.value = false
+  query.keyword = undefined
   query.categoryId = undefined
   query.state = undefined
   query.pageNum = 1
@@ -156,7 +199,7 @@ async function openDialog(id) {
       content: '',
       coverImg: '',
       summary: '',
-      categoryId: categories.value[0]?.id ?? undefined,
+      categoryId: query.categoryId ?? (wide.value ? undefined : categories.value[0]?.id),
       state: 1,
     })
   }
@@ -190,7 +233,7 @@ async function customCoverUpload({ file }) {
 }
 
 async function handleSubmit(targetState = 1) {
-  if (submitting.value) return
+  if (submitting.value || coverUploading.value) return
   form.state = targetState
   const valid = await formRef.value.validate().catch(() => false)
   if (!valid) return
@@ -205,6 +248,10 @@ async function handleSubmit(targetState = 1) {
     }
     ElMessage.success(targetState === 0 ? '已存入草稿箱' : editingId.value ? '修改已发布' : '发布成功')
     dialogVisible.value = false
+    query.keyword = undefined
+    query.state = targetState === 0 ? '草稿' : '已发布'
+    query.pageNum = 1
+    if (query.categoryId && query.categoryId !== form.categoryId) query.categoryId = undefined
     await loadArticles()
   } catch {
     // 错误提示已由 axios 拦截器统一弹出
@@ -254,32 +301,30 @@ onMounted(async () => {
   <section class="workspace-page creator-workspace">
     <header class="page-heading creator-heading">
       <div>
-        <span class="eyebrow">{{ adminView ? 'COMMUNITY MANAGEMENT · 内容治理' : 'CREATOR STUDIO · 创作中心' }}</span>
         <h1>{{ adminView ? '内容管理' : '我的创作' }}</h1>
-        <p>{{ adminView ? '管理全站原创文章与资讯卡片，维护社区高质量阅读体验。' : '记录工程实践，分享前沿想法。每一篇内容都是一次新的开始。' }}</p>
       </div>
       <button class="button button-electric-cta" @click="openDialog(null)">
-        <AppIcon name="pen" :size="16" />写一篇内容
+        <AppIcon name="pen" :size="16" />写文章
       </button>
     </header>
     <div class="surface creator-card">
       <div class="toolbar">
-        <div class="state-pills" role="tablist" aria-label="状态筛选">
+        <div class="state-pills segmented" role="group" aria-label="状态筛选">
           <button
             type="button"
-            class="state-pill"
+            class="state-pill" :aria-pressed="!query.state"
             :class="{ active: !query.state }"
             @click="query.state = undefined; handleSearch()"
           >全部</button>
           <button
             type="button"
-            class="state-pill"
+            class="state-pill" :aria-pressed="query.state === '已发布'"
             :class="{ active: query.state === '已发布' }"
             @click="query.state = '已发布'; handleSearch()"
           >已发布</button>
           <button
             type="button"
-            class="state-pill"
+            class="state-pill" :aria-pressed="query.state === '草稿'"
             :class="{ active: query.state === '草稿' }"
             @click="query.state = '草稿'; handleSearch()"
           >草稿箱</button>
@@ -298,16 +343,43 @@ onMounted(async () => {
             :value="item.id"
           />
         </el-select>
+        <el-input v-if="adminView && wide" v-model="query.keyword" clearable maxlength="100" style="width:180px" aria-label="搜索标题或摘要" placeholder="搜索标题或摘要" @keyup.enter="handleSearch" @clear="handleSearch" />
+        <el-checkbox v-if="adminView" v-model="mineOnly" @change="handleSearch">只看我的</el-checkbox>
         <button type="button" class="toolbar-btn ghost" @click="handleReset">重置筛选</button>
         <span class="total">共 <strong>{{ total }}</strong> 篇内容</span>
       </div>
 
+      <div v-if="compact" v-loading="loading" class="mobile-articles">
+        <p v-if="!loading && !articles.length">暂无符合条件的文章</p>
+        <article v-for="row in articles" :key="row.id" class="mobile-row">
+          <div class="mobile-summary">
+            <el-image v-if="row.coverImg" class="cover" :src="row.coverImg"
+              :preview-src-list="[row.coverImg]" preview-teleported fit="cover" />
+            <div v-else class="smart-cover-chip">
+              <AppIcon name="spark" :size="15" /><small>自动配图</small>
+            </div>
+            <div>
+              <RouterLink v-if="row.state === 1" class="row-title-link"
+                :to="{ name: 'read', params: { id: row.id } }">{{ row.title }}</RouterLink>
+              <button v-else class="row-title-draft" @click="openDialog(row.id, row)">{{ row.title }}</button>
+              <small>{{ categoryNames[row.categoryId] || '未分类' }} · {{ STATE_TEXT[row.state] }} · {{ row.viewCount ?? 0 }} 阅读</small>
+            </div>
+          </div>
+          <div class="mobile-actions">
+            <time :title="formatTime(row.createTime)">{{ formatTime(row.createTime).slice(0, 10) }}</time>
+            <RouterLink v-if="row.sourceUrl" class="text-action" :to="{ name: 'read', params: { id: row.id } }">查看来源</RouterLink>
+            <button v-else class="text-action" @click="openDialog(row.id, row)">编辑</button>
+            <el-button link type="danger" :aria-label="'删除文章 ' + row.title" @click="handleDelete(row)">删除</el-button>
+          </div>
+        </article>
+      </div>
       <el-table
+        v-else
         v-loading="loading"
         :data="articles"
-        empty-text="还没有创作内容，点击右上角「写一篇内容」开始你的第一篇分享"
+        empty-text="还没有创作内容，点击右上角「写文章」开始你的第一篇分享"
       >
-        <el-table-column label="视觉封面" width="118">
+        <el-table-column label="封面" width="106">
           <template #default="{ row }">
             <el-image
               v-if="row.coverImg"
@@ -318,12 +390,12 @@ onMounted(async () => {
               class="cover"
             />
             <div v-else class="smart-cover-chip">
-              <span>AUTO</span>
-              <small>智能主图</small>
+              <AppIcon name="spark" :size="15" />
+              <small>自动配图</small>
             </div>
           </template>
         </el-table-column>
-        <el-table-column prop="title" label="内容标题" min-width="240" show-overflow-tooltip>
+        <el-table-column prop="title" label="内容标题" min-width="196" show-overflow-tooltip>
           <template #default="{ row }">
             <RouterLink
               v-if="row.state === 1"
@@ -333,30 +405,31 @@ onMounted(async () => {
             <span v-else class="row-title-draft" @click="openDialog(row.id, row)">{{ row.title }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="所属频道" width="130">
+        <el-table-column label="所属频道" width="104" show-overflow-tooltip>
           <template #default="{ row }">
             <span class="channel-chip">{{ categoryNames[row.categoryId] || '未分类' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="110">
+        <el-table-column label="状态" width="94">
           <template #default="{ row }">
             <span class="status-badge" :class="row.state === 1 ? 'is-live' : 'is-draft'">
               <i class="status-dot" />{{ STATE_TEXT[row.state] }}
             </span>
           </template>
         </el-table-column>
-        <el-table-column prop="viewCount" label="阅读量" width="95">
+        <el-table-column prop="viewCount" label="阅读量" width="80">
           <template #default="{ row }">
             <span class="views-num">{{ row.viewCount ?? 0 }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="创建时间" width="175">
+        <el-table-column label="创建时间" width="130">
           <template #default="{ row }">
-            <span class="time-cell">{{ formatTime(row.createTime) }}</span>
+            <span class="time-cell" :title="formatTime(row.createTime)">{{wide ? formatTime(row.createTime).slice(0,10) : formatTime(row.createTime)}}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="150" fixed="right">
+        <el-table-column label="操作" :width="adminView && wide ? 205 : 150" fixed="right">
           <template #default="{ row }">
+            <el-button v-if="adminView && wide && row.sourceUrl" link type="primary" @click="reviewSource(row)">{{row.summary?.trim() ? '改摘要' : '补摘要'}}</el-button>
             <RouterLink v-if="row.sourceUrl" class="text-action" :to="{ name: 'read', params: { id: row.id } }">查看来源</RouterLink>
             <el-button v-else link type="primary" @click="openDialog(row.id, row)">编辑</el-button>
             <el-button link type="danger" @click="handleDelete(row)">删除</el-button>
@@ -367,16 +440,32 @@ onMounted(async () => {
       <el-pagination
         class="pager"
         background
-        layout="total, sizes, prev, pager, next, jumper"
+        :layout="compact ? 'prev, slot, next' : 'total, sizes, prev, pager, next, jumper'"
         :total="total"
         :current-page="query.pageNum"
         :page-size="query.pageSize"
         :page-sizes="[5, 10, 20]"
         @current-change="handlePageChange"
         @size-change="handleSizeChange"
-      />
+      >
+        <span v-if="compact">{{ query.pageNum }} / {{ Math.max(1, Math.ceil(total / query.pageSize)) }}</span>
+      </el-pagination>
 
-      <!-- 极简沉浸式单栏发布弹窗 -->
+      <el-dialog v-model="summaryOpen" title="编辑资讯摘要" width="540px" append-to-body
+        :close-on-click-modal="false" :close-on-press-escape="!savingSummary" :show-close="!savingSummary">
+        <template v-if="currentSource">
+          <h3>{{currentSource.sourceTranslatedTitle || currentSource.sourceTitle || currentSource.title}}</h3>
+          <a v-if="sourceLink(currentSource.sourceUrl)" :href="sourceLink(currentSource.sourceUrl)"
+            target="_blank" rel="noopener noreferrer" class="text-action">核对原文 · {{currentSource.sourceName}}</a>
+          <el-input type="textarea" :rows="5" maxlength="200" show-word-limit v-model="summaryDraft"
+            style="margin-top:16px" placeholder="用自己的话概括原文的主题和关键信息" aria-label="资讯摘要" />
+        </template>
+        <template #footer>
+          <el-button :disabled="savingSummary" @click="summaryOpen=false">取消</el-button>
+          <el-button type="primary" :loading="savingSummary" :disabled="!summaryDraft.trim() || summaryDraft.trim()===currentSource?.summary" @click="saveSummary">保存摘要</el-button>
+        </template>
+      </el-dialog>
+
       <el-dialog
         v-model="dialogVisible"
         width="820px"
@@ -423,7 +512,10 @@ onMounted(async () => {
             <!-- 2. 紧凑工具条：所属频道 + 可选封面 -->
             <div class="composer-meta-row">
               <el-form-item prop="categoryId" class="chip-item">
-                <div class="chip-group" role="radiogroup" aria-label="选择频道">
+                <el-select v-if="wide" v-model="form.categoryId" filterable style="width:190px" placeholder="选择发布频道" aria-label="选择发布频道">
+                  <el-option v-for="item in categories" :key="item.id" :label="item.categoryName" :value="item.id" :disabled="item.status===0"/>
+                </el-select>
+                <div v-else class="chip-group" role="radiogroup" aria-label="选择频道">
                   <span class="meta-label">频道</span>
                   <button
                     v-for="item in categories"
@@ -462,20 +554,21 @@ onMounted(async () => {
             </div>
 
             <!-- 3. 精简正文编辑器 -->
+            <el-input v-if="wide" v-model="form.summary" class="story-summary" maxlength="200" show-word-limit aria-label="文章摘要" placeholder="一句话概括文章（可选）" />
             <el-form-item prop="content" class="content-item">
-              <ArticleRichEditor v-if="dialogVisible" v-model="form.content" height="44vh" class="composer-editor" />
+              <ArticleRichEditor v-if="dialogVisible" v-model="form.content" :height="wide ? 'clamp(190px, 100vh - 490px, 450px)' : '44vh'" class="composer-editor" />
             </el-form-item>
           </div>
         </el-form>
 
         <template #footer>
           <div class="composer-foot">
-            <span class="foot-tip">未传封面时系统自动生成主题主图 · <kbd>Ctrl</kbd> + <kbd>Enter</kbd> 直接发布</span>
+            <span class="foot-tip">未上传封面时按主题匹配图片 · <kbd>Ctrl</kbd> + <kbd>Enter</kbd> 直接发布</span>
             <div class="foot-actions">
-              <button type="button" class="btn-ghost" :disabled="submitting" @click="handleSubmit(0)">
+              <button type="button" class="btn-ghost" :disabled="submitting || coverUploading" @click="handleSubmit(0)">
                 存为草稿
               </button>
-              <button type="button" class="btn-solid live" :disabled="submitting" @click="handleSubmit(1)">
+              <button type="button" class="btn-solid live" :disabled="submitting || coverUploading" @click="handleSubmit(1)">
                 <span v-if="submitting" class="btn-spinner" />
                 立即发布
               </button>
@@ -488,6 +581,18 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.mobile-articles { min-height: 80px; }
+.mobile-row { padding: 15px 0 6px; border-bottom: 1px solid var(--line); }
+.mobile-summary { display: grid; grid-template-columns: 72px minmax(0,1fr); align-items: start; gap: 12px; overflow-wrap: anywhere; }
+.mobile-summary :is(.cover,.smart-cover-chip) { width: 72px; height: 54px; }
+.mobile-summary .row-title-draft { text-align: left; }
+.mobile-summary small, .mobile-actions time { display: block; font-size: 12px; color: var(--muted); }
+.mobile-summary > div:last-child small { margin-top: 5px; }
+.mobile-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.mobile-actions time { margin-right: auto; }
+.mobile-actions :is(a,button) { min-height: 42px; display: inline-flex; align-items: center; }
+.mobile-articles + .pager { justify-content: center; gap: 14px; }
+
 .creator-card {
   padding: 22px 24px;
   border-radius: 22px;
@@ -608,8 +713,9 @@ onMounted(async () => {
   width: 84px;
   height: 50px;
   border-radius: 8px;
-  background: linear-gradient(135deg, #0a0d14 0%, #1e293b 58%, #0052cc 100%);
-  color: #ffffff;
+  background: var(--brand-light);
+  color: var(--brand-dark);
+  gap: 3px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -617,15 +723,8 @@ onMounted(async () => {
   line-height: 1.15;
 }
 
-.smart-cover-chip span {
-  font-size: 9px;
-  font-weight: 800;
-  letter-spacing: 0.12em;
-  color: #60a5fa;
-}
-
 .smart-cover-chip small {
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
   opacity: 0.92;
 }

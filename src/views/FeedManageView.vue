@@ -1,8 +1,8 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import {
-  listFeedSources,
+  getFeedOverview,
   listFeedEntries,
   collectFeed,
   publishFeedEntry,
@@ -64,22 +64,8 @@ function hasChinese(text) {
   return /[\u4e00-\u9fa5]/.test(String(text || ''))
 }
 
-function buildFallbackChineseTitle(entry, srcInfo) {
-  const existing = String(entry?.translatedTitle || '').trim()
-  if (hasChinese(existing)) return existing
-  const raw = String(entry?.title || '').trim()
-  if (hasChinese(raw)) return raw
-  const prefixMap = {
-    esports_insider: '【电竞赛事快讯】',
-    esports_hot: '【LPL/电竞焦点】',
-    bbc_sport: '【国际体育战报】',
-    chinanews_sport: '【体坛焦点快讯】',
-    github: '【GitHub 工程洞察】',
-    deepseek_github: '【DeepSeek 开源动态】',
-    qwen_github: '【通义千问开源动态】',
-  }
-  const prefix = prefixMap[entry?.sourceKey] || `【${srcInfo?.categoryName || '前沿资讯'}】`
-  return `${prefix}${raw}`.slice(0, 500)
+function readyTitle(entry) {
+  return !entry.reviewReason && (!needsTranslation(entry) || hasChinese(entry.translatedTitle))
 }
 
 function recommendedCategoryId(sourceKey) {
@@ -89,43 +75,56 @@ function recommendedCategoryId(sourceKey) {
     const matched = categories.value.find((item) => item.categoryName === recommendedName)
     if (matched) return matched.id
   }
-  return categories.value[0]?.id || null
+  return null
 }
 
-async function loadSourceStats(sourceList = sources.value) {
-  if (!sourceList.length || disposed) return
-  const tasks = sourceList.map(async (item) => {
-    try {
-      const [pendingRes, publishedRes] = await Promise.all([
-        listFeedEntries({ pageNum: 1, status: 0, source: item.key }),
-        listFeedEntries({ pageNum: 1, status: 1, source: item.key }),
-      ])
-      return [
-        item.key,
-        {
-          pending: pendingRes?.data?.total || 0,
-          published: publishedRes?.data?.total || 0,
-          previewItems: (pendingRes?.data?.items || []).slice(0, 2),
-        },
-      ]
-    } catch {
-      return [
-        item.key,
-        sourceStats.value[item.key] || { pending: 0, published: 0, previewItems: [] },
-      ]
-    }
-  })
-  const pairs = await Promise.all(tasks)
-  if (!disposed) {
-    sourceStats.value = Object.fromEntries(pairs)
+const overview = ref(null)
+const overviewError = ref(false)
+const quotaFull = computed(() => overview.value?.collectedToday >= overview.value?.dailyLimit)
+const sourceFilter = ref('all')
+const term = ref('')
+let overviewVersion = 0
+const totals = computed(() => {
+  const rows = Object.values(sourceStats.value)
+  return {
+    visible: rows.reduce((n, row) => n + row.visible, 0),
+    automatic: rows.reduce((n, row) => n + row.automatic, 0),
+    allowed: sources.value.filter(row => row.automaticPublishing).length,
+    scheduled: sources.value.filter(row => row.automaticEnabled).length,
   }
-}
+})
+const visibleSources = computed(() => sources.value.filter(item => {
+  if (sourceFilter.value === 'auto' && !item.automaticPublishing) return false
+  if (sourceFilter.value === 'review' && item.automaticPublishing) return false
+  if (sourceFilter.value === 'pending' && !sourceStats.value[item.key]?.pending) return false
+  return [item.name, item.categoryName, item.key, item.feedUrl, ...(item.repositories || [])]
+    .join(' ').toLowerCase().includes(term.value.trim().toLowerCase())
+}))
 
 async function loadSources() {
-  const result = await listFeedSources()
-  if (!disposed) {
-    sources.value = result.data || []
-    await loadSourceStats(sources.value)
+  const stamp = ++overviewVersion
+  try {
+    const { data } = await getFeedOverview()
+    if (disposed || stamp !== overviewVersion) return
+    overviewError.value = false
+    overview.value = data
+    sources.value = data.sources
+    sourceStats.value = Object.fromEntries(data.counts.map(row => [row.sourceKey, row]))
+    // Previews are optional. Never let an old preview replace newer counts.
+    for (const row of data.counts.filter(row => row.pending > 0)) {
+      listFeedEntries({ pageNum: 1, status: 0, source: row.sourceKey }).then(res => {
+        if (!disposed && stamp === overviewVersion) {
+          sourceStats.value[row.sourceKey].previewItems = res.data.items.slice(0, 2)
+        }
+      }).catch(() => {})
+    }
+  } catch {
+    if (!disposed && stamp === overviewVersion) {
+      overviewError.value = true
+      sources.value = []
+      sourceStats.value = {}
+      selected.value = null
+    }
   }
 }
 
@@ -185,7 +184,7 @@ async function collect(key) {
         page.value = 1
         await loadEntries()
         ElMessage.success(
-          `${srcName}：RSS 最新 ${run.duplicates} 篇均已采集在库！当前有 ${pendingNow} 篇待审资讯，已为您定位到列表，可点击「一键发布待审」直接上架。`,
+          `${srcName}：RSS 最新 ${run.duplicates} 篇均已采集在库！当前有 ${pendingNow} 篇待审资讯，已为您定位到列表，可点击「审核发布」核对标题和频道。`,
         )
       } else {
         ElMessage.success(
@@ -254,9 +253,9 @@ async function translate(key) {
   }
 }
 
-// 一键采集并发布 / 一键发布该来源待审内容（彻底解决人工审核源采集后不显示在首页的问题）
+// 快捷审核最多五条，提交前先逐项列出标题与频道。
 async function quickPublishSource(item, shouldCollectFirst = false) {
-  if (isBusy.value) return
+  if (isBusy.value || overviewError.value) return
   const key = item.key
   const catId = recommendedCategoryId(key)
   if (!catId) {
@@ -282,23 +281,18 @@ async function quickPublishSource(item, shouldCollectFirst = false) {
       return
     }
 
-    // 若需要中文标题且存在未翻译条目，先尝试调用后端补译一次
-    if (item.requiresTranslation && pendingList.some((entry) => !hasChinese(entry.translatedTitle))) {
-      try {
-        await translateFeedTitles(key)
-        pendingList = (await listFeedEntries({ pageNum: 1, status: 0, source: key }))?.data?.items || []
-      } catch {
-        // 后端未开启大模型时自动走本地中文前缀兜底
-      }
+    const targets = pendingList.filter(readyTitle).slice(0, 5)
+    if (!targets.length) {
+      ElMessage.warning('请逐篇审核标题和频道')
+      await loadSources()
+      focusSourceQueue(key)
+      return
     }
-
-    const targets = pendingList.slice(0, 5)
+    if (!await confirmTitles(targets)) { await loadSources(); return }
     let publishedCount = 0
     for (const entry of targets) {
       try {
-        const finalTitle = item.requiresTranslation
-          ? buildFallbackChineseTitle(entry, item)
-          : undefined
+        const finalTitle = item.requiresTranslation ? entry.translatedTitle : undefined
         await publishFeedEntry(entry.id, catId, finalTitle)
         publishedCount++
       } catch {
@@ -311,7 +305,7 @@ async function quickPublishSource(item, shouldCollectFirst = false) {
 
     if (publishedCount > 0) {
       ElMessage.success(
-        `${item.name}：已成功一键发布 ${publishedCount} 篇资讯至「${item.categoryName}」频道！`,
+        `${item.name}：已发布 ${publishedCount} 篇资讯至「${item.categoryName}」频道！`,
       )
     } else {
       ElMessage.warning(`${item.name} 发布未完成，请检查频道状态或手动审核`)
@@ -329,45 +323,32 @@ function needsTranslation(entry) {
   return !!sourceInfo(entry)?.requiresTranslation
 }
 
-// 单行一键直发（无需弹窗）
-async function quickPublishRow(entry) {
-  if (isBusy.value || entry.status !== 0) return
-  const srcInfo = sourceInfo(entry)
-  const catId = recommendedCategoryId(entry.sourceKey)
-  if (!catId) {
-    openPublish(entry)
-    return
-  }
-  acting.value = entry.id
+async function confirmTitles(rows) {
+  const message = rows.map(row => '「' + sourceInfo(row).categoryName + '」' + (needsTranslation(row) ? row.translatedTitle : row.title)).join('\n')
   try {
-    const finalTitle = needsTranslation(entry)
-      ? buildFallbackChineseTitle(entry, srcInfo)
-      : undefined
-    await publishFeedEntry(entry.id, catId, finalTitle)
-    ElMessage.success(`已直发至「${srcInfo?.categoryName || '推荐'}」频道`)
-    await Promise.allSettled([loadSources(), loadEntries()])
-  } catch {
-    /* request owns feedback */
-  } finally {
-    acting.value = null
-  }
+    await ElMessageBox.confirm(message, '确认发布 ' + rows.length + ' 篇资讯', {
+      confirmButtonText: '确认发布', cancelButtonText: '返回审核', customClass: 'feed-confirmation',
+    })
+    return true
+  } catch { return false }
 }
 
 // 批量发布表格勾选条目（或当前页全部待审条目）
 async function batchPublishRows(rowsToPublish) {
   const list = (rowsToPublish || []).filter((row) => row.status === 0)
   if (!list.length || isBusy.value) return
+  if (overviewError.value) return ElMessage.warning('请先刷新来源策略')
+  const ready = list.filter(row => recommendedCategoryId(row.sourceKey) && readyTitle(row))
+  if (ready.length !== list.length) ElMessage.warning('需要单独核对标题或频道的 ' + (list.length - ready.length) + ' 篇将保留待审')
+  if (!ready.length || !await confirmTitles(ready) || overviewError.value) return
   batchActing.value = 'table-batch'
   let successCount = 0
   try {
-    for (const entry of list) {
-      const srcInfo = sourceInfo(entry)
+    for (const entry of ready) {
       const catId = recommendedCategoryId(entry.sourceKey)
       if (!catId) continue
       try {
-        const finalTitle = needsTranslation(entry)
-          ? buildFallbackChineseTitle(entry, srcInfo)
-          : undefined
+        const finalTitle = needsTranslation(entry) ? entry.translatedTitle : undefined
         await publishFeedEntry(entry.id, catId, finalTitle)
         successCount++
       } catch {
@@ -375,9 +356,8 @@ async function batchPublishRows(rowsToPublish) {
       }
     }
     await Promise.allSettled([loadSources(), loadEntries()])
-    if (successCount > 0) {
-      ElMessage.success(`批量发布完成：成功上架 ${successCount} 篇资讯卡片`)
-    }
+    if (successCount === ready.length) ElMessage.success(`已发布 ${successCount} 篇`)
+    else ElMessage.warning(`已发布 ${successCount} 篇，另有 ${ready.length - successCount} 篇未完成，请查看队列`)
   } finally {
     batchActing.value = ''
   }
@@ -407,22 +387,15 @@ async function batchRejectRows(rowsToReject) {
 }
 
 function openPublish(entry) {
+  if (!sourceInfo(entry) || overviewError.value) return ElMessage.warning('请先刷新来源策略')
   selected.value = entry
-  const recommended = sourceInfo(entry)?.categoryName
-  categoryId.value =
-    categories.value.find((item) => item.categoryName === recommended)?.id ||
-    categories.value[0]?.id ||
-    null
+  categoryId.value = recommendedCategoryId(entry.sourceKey)
   translatedTitle.value = entry.translatedTitle || ''
 }
 
-function fillFallbackTitleInDialog() {
-  if (!selected.value) return
-  translatedTitle.value = buildFallbackChineseTitle(selected.value, sourceInfo(selected.value))
-}
-
 async function publish() {
-  if (!selected.value || !categoryId.value || acting.value) return
+  if (overviewError.value || !selected.value || !categoryId.value || acting.value || !sourceInfo(selected.value)) return
+  if (needsTranslation(selected.value) && !hasChinese(translatedTitle.value)) return
   acting.value = selected.value.id
   try {
     await publishFeedEntry(
@@ -478,29 +451,17 @@ onBeforeUnmount(() => {
   <section class="workspace-page feed-admin">
     <header class="page-heading feed-heading">
       <div>
-        <span class="eyebrow">CURATED FROM THE WEB · 资讯采编工作台</span>
-        <h1>资讯采集与一键上架</h1>
-        <p>
-          支持 RSS 订阅采集、AI 标题汉化与一键批量发布。人工审核源（如 Esports Insider、BBC Sport、IT之家）采集后会进入「待审核队列」，您可直接点击卡片上的
-          <strong>「一键发布待审」</strong> 立即上架至对应社区频道。
-        </p>
+        <h1>资讯采编</h1>
+        <p>采集原文链接，核对标题与发布频道。</p>
       </div>
       <div class="heading-stats">
-        <div class="stat-pill">
-          <span class="stat-label">待审核库存</span>
-          <strong>{{ totalPendingCount }} 篇</strong>
-        </div>
-        <div class="stat-pill published">
-          <span class="stat-label">累计已上架</span>
-          <strong>{{ totalPublishedCount }} 篇</strong>
-        </div>
         <button
           class="button button-electric"
-          :disabled="isBusy"
-          @click="collectAllHotSources"
+          :disabled="isBusy || !overview || overviewError"
+          v-if="!quotaFull" @click="collectAllHotSources"
         >
           <AppIcon name="spark" :size="15" />
-          {{ batchActing === 'collect-hot' ? '正在拉取全网热点…' : '一键拉取赛事与科技热点' }}
+          {{ batchActing === 'collect-hot' ? '采集中…' : '采集赛事与科技' }}
         </button>
         <button
           class="button button-secondary"
@@ -512,9 +473,42 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
-    <div class="feed-sources">
+    <p v-if="overviewError" role="alert">策略读取失败。请刷新状态后再操作。</p>
+    <section v-if="overview && !overviewError" class="policy surface" aria-label="采集与发布策略">
+      <div class="policy-line">
+        <strong>{{ overview.desktop ? '桌面演示' : '标准环境' }}</strong>
+        <span>定时采集 {{ totals.scheduled }} / {{ sources.length }} 个来源</span>
+        <span>自动发布总开关 {{ overview.automatic ? '已开启' : '已关闭' }}</span>
+        <span class="storage" :class="{ ready: overview.ossConfigured || overview.desktop }">
+          {{ overview.ossConfigured ? 'OSS · 已配置，未测试上传' : overview.desktop ? '图片 · 本机存储' : 'OSS · 未配置' }}
+        </span>
+      </div>
+      <p v-if="overview.dailyLimit" class="daily-usage">
+          今日已采集 {{ overview.collectedToday }} / {{ overview.dailyLimit }} 篇
+          <span v-if="quotaFull"> · 今日额度已用完，明天零点重置。仍可审核和查看已发布内容。</span>
+        </p>
+        <div class="policy-data">
+        <div><span>自动发布白名单</span><b>{{ totals.allowed }} <small>/ {{ sources.length }} 个来源</small></b></div>
+        <div><span>待审核</span><b>{{ totalPendingCount }} <small>篇</small></b></div>
+        <div><span>累计发布</span><b>{{ totalPublishedCount }} <small>篇 · 自动 {{ totals.automatic }}</small></b></div>
+        <div><span>当前可见</span><b>{{ totals.visible }} <small>篇采集资讯</small></b></div>
+      </div>
+      <details>
+        <summary>查看白名单与图片存储规则</summary>
+        <p>只有下方标记为自动发布的来源可免人工审核。采集仍需通过来源地址、内容过滤和去重检查，译名与频道未就绪的条目暂存待审。</p>
+        <p>采集卡片保留原文入口，不搬运正文和配图。封面从本地图集中匹配。{{ overview.desktop && !overview.ossConfigured ? '上传图片仅保存在这台电脑，无法跨设备访问。' : '头像和手动上传的图片由服务器转存至 OSS。' }}</p>
+      </details>
+    </section>
+    <div v-if="overview && !overviewError" class="source-filter">
+      <button v-for="option in [['all','全部来源'],['auto','自动发布'],['review','人工审核'],['pending','有待审']]" :key="option[0]"
+        :aria-pressed="sourceFilter === option[0]" @click="sourceFilter = option[0]">{{ option[1] }}</button>
+      <input v-model="term" type="search" placeholder="查找来源、频道或仓库" aria-label="查找来源、频道或仓库" />
+      <button @click="reviewSectionRef?.scrollIntoView({behavior:'smooth'})">审核队列 ↓</button>
+    </div>
+    <p v-if="overview && !overviewError && !visibleSources.length">没有符合条件的来源</p>
+    <div v-if="!overviewError" class="feed-sources">
       <article
-        v-for="item in sources"
+        v-for="item in visibleSources"
         :key="item.key"
         class="surface source-card"
         :class="{ 'is-active-source': source === item.key }"
@@ -533,29 +527,26 @@ onBeforeUnmount(() => {
             </button>
           </div>
           <span class="tag" :class="{ 'auto-publish-tag': item.automaticPublishing }">
-            {{ item.automaticPublishing ? '白名单 · 自动发布' : '人工审核 · 支持一键直发' }}
+            {{ item.automaticPublishing ? '白名单 · 自动发布' : '人工审核' }}
           </span>
           <span v-if="item.feedCount > 1" class="tag multi-feed-tag">
             多源聚合 · {{ item.feedCount }} 路 RSS
           </span>
-          <span v-if="item.hotTopicBoost" class="tag hot-boost-tag">
-            🔥 热点脉冲优先
-          </span>
-          <span class="tag">{{ item.automaticEnabled ? '定时采集开启' : '手动采集' }}</span>
+          <span class="tag">{{ item.automaticEnabled ? '定时采集' : '手动采集' }}</span>
         </div>
-
-        <p class="source-desc">{{ item.botNickname }} · {{ item.description }}</p>
 
         <div class="source-meta-line">
-          <span class="source-channel">
-            推荐频道 · {{ item.categoryName }}
-            <span v-if="item.requiresTranslation"> · 中文译名</span>
-          </span>
+          <span class="source-channel">{{ item.categoryName }}{{ item.requiresTranslation ? ' · 需中文译名' : '' }}</span>
+          <details class="source-info">
+            <summary>来源详情</summary>
+            <p class="source-desc">{{ item.botNickname }} · {{ item.description }}</p>
+            <a v-if="sourceLink(item.feedUrl)" :href="sourceLink(item.feedUrl)" target="_blank"
+              rel="noopener noreferrer" class="source-url">{{ item.feedUrl }}</a>
+            <p v-if="item.repositories?.length" class="source-repositories">
+              {{ item.repositories.join(' · ') }}
+            </p>
+          </details>
         </div>
-
-        <p v-if="item.repositories?.length" class="source-repositories">
-          {{ item.repositories.join(' · ') }}
-        </p>
 
         <div class="source-last">
           <template v-if="item.lastRun">
@@ -589,13 +580,13 @@ onBeforeUnmount(() => {
               class="duplicate-explain-tip"
             >
               💡 RSS 最新 {{ item.lastRun.duplicates }} 篇均已入库，当前有
-              <strong>{{ sourceStats[item.key]?.pending }} 篇待审核</strong>，点下方「一键发布待审」即可上架到首页！
+              <strong>{{ sourceStats[item.key]?.pending }} 篇待审核</strong>，点下方「审核发布」核对标题和频道。
             </div>
             <div v-if="item.lastRun.autoPending" class="translation-pending">
               {{ item.lastRun.autoPending }} 条待处理：请检查中文标题或默认频道
             </div>
           </template>
-          <span v-else>还没有采集记录，可点击下方按钮首次拉取</span>
+          <span v-else>暂无采集记录</span>
         </div>
 
         <!-- 卡片内展示最新 2 条待审预览，让管理员一眼看到 Esports Insider 已经采到的文章 -->
@@ -621,39 +612,43 @@ onBeforeUnmount(() => {
           <button
             v-if="(sourceStats[item.key]?.pending || 0) > 0"
             class="button button-electric"
-            :disabled="isBusy"
+            :disabled="isBusy || !overview || overviewError"
             @click="quickPublishSource(item, false)"
           >
             <AppIcon name="spark" :size="14" />
             {{
               batchActing === item.key
-                ? '正在上架…'
-                : `一键发布待审 (${Math.min(sourceStats[item.key]?.pending || 0, 5)}篇)`
+                ? '处理中…'
+                : `审核发布 (${Math.min(sourceStats[item.key]?.pending || 0, 5)}篇)`
             }}
           </button>
           <button
-            v-else-if="!item.automaticPublishing"
+            v-else-if="!item.automaticPublishing && !quotaFull"
             class="button button-electric"
-            :disabled="isBusy"
+            :disabled="isBusy || !overview || overviewError"
             @click="quickPublishSource(item, true)"
           >
             <AppIcon name="spark" :size="14" />
-            {{ batchActing === item.key ? '采集中…' : '采集并直发' }}
+            {{ batchActing === item.key ? '采集中…' : '采集并审核' }}
           </button>
 
           <button
             class="button button-primary"
-            :disabled="isBusy"
-            @click="collect(item.key)"
+            :disabled="isBusy || !overview || overviewError"
+            v-if="!quotaFull || (item.automaticPublishing && sourceStats[item.key]?.pending)" @click="collect(item.key)"
           >
             <AppIcon name="refresh" :size="14" />
-            {{ collecting === item.key ? '正在采集…' : '立即采集' }}
+            {{ collecting === item.key ? '处理中…' : quotaFull ? '重试待处理内容' : '立即采集' }}
+          </button>
+          <button v-else-if="sourceStats[item.key]?.published" class="button button-secondary"
+            @click="focusSourceQueue(item.key, 1)">
+            查看已发布
           </button>
 
           <button
             v-if="item.requiresTranslation"
             class="button button-secondary"
-            :disabled="isBusy"
+            :disabled="isBusy || !overview || overviewError"
             @click="translate(item.key)"
           >
             {{ translating === item.key ? '正在翻译…' : '补译标题' }}
@@ -710,7 +705,7 @@ onBeforeUnmount(() => {
               v-if="selectedRows.length > 0"
               type="button"
               class="button button-electric button-sm"
-              :disabled="isBusy"
+              :disabled="isBusy || !overview || overviewError"
               @click="batchPublishRows(selectedRows)"
             >
               <AppIcon name="spark" :size="14" />
@@ -724,14 +719,14 @@ onBeforeUnmount(() => {
               v-else
               type="button"
               class="button button-electric button-sm"
-              :disabled="isBusy"
+              :disabled="isBusy || !overview || overviewError"
               @click="batchPublishRows(entries)"
             >
               <AppIcon name="spark" :size="14" />
               {{
                 batchActing === 'table-batch'
                   ? '正在发布本页…'
-                  : `一键发布本页 (${entries.length}篇)`
+                  : `审核本页 (${entries.length}篇)`
               }}
             </button>
 
@@ -739,7 +734,7 @@ onBeforeUnmount(() => {
               v-if="selectedRows.length > 0"
               type="button"
               class="button button-secondary button-sm"
-              :disabled="isBusy"
+              :disabled="isBusy || !overview || overviewError"
               @click="batchRejectRows(selectedRows)"
             >
               批量忽略 ({{ selectedRows.length }})
@@ -787,7 +782,8 @@ onBeforeUnmount(() => {
         <el-table-column label="标题与来源" min-width="320">
           <template #default="{ row }">
             <div class="entry-title-wrap">
-              <span v-if="isHotEntry(row)" class="hot-entry-pill">🔥 焦点热讯</span>
+              <span v-if="row.reviewReason && row.status===0" class="tag">{{ row.reviewReason }} · 需单独审核</span>
+              <span v-else-if="isHotEntry(row)" class="hot-entry-pill">🔥 焦点热讯</span>
               <a
                 class="entry-title"
                 :href="sourceLink(row.sourceUrl)"
@@ -801,7 +797,7 @@ onBeforeUnmount(() => {
             <p v-if="needsTranslation(row)" class="entry-original">
               {{ row.title }}
               <span v-if="!row.translatedTitle && row.status === 0" class="translation-pending">
-                · 待翻译（点击「一键直发」将自动附加中文栏目导语）
+                · 待补译
               </span>
             </p>
             <div class="entry-meta-row">
@@ -831,18 +827,10 @@ onBeforeUnmount(() => {
         <el-table-column label="操作" width="210">
           <template #default="{ row }">
             <template v-if="row.status === 0">
-              <el-button
-                link
-                type="primary"
-                :disabled="isBusy"
-                @click="quickPublishRow(row)"
-              >
-                {{ acting === row.id ? '发布中…' : '⚡ 一键直发' }}
-              </el-button>
-              <el-button link type="primary" :disabled="isBusy" @click="openPublish(row)">
+              <el-button link type="primary" :disabled="isBusy || !overview || overviewError" @click="openPublish(row)">
                 编辑发布
               </el-button>
-              <el-button link :disabled="isBusy" @click="reject(row)">忽略</el-button>
+              <el-button link :disabled="isBusy || !overview || overviewError" @click="reject(row)">忽略</el-button>
             </template>
             <RouterLink
               v-else-if="row.articleId"
@@ -883,14 +871,6 @@ onBeforeUnmount(() => {
         <template v-if="needsTranslation(selected)">
           <div class="dialog-title-header">
             <label class="title-label" for="feed-translated-title">中文标题 · 可修改后发布</label>
-            <button
-              v-if="!hasChinese(translatedTitle)"
-              type="button"
-              class="text-fill-btn"
-              @click="fillFallbackTitleInDialog"
-            >
-              自动生成中文导语标题
-            </button>
           </div>
           <el-input
             id="feed-translated-title"
@@ -900,12 +880,12 @@ onBeforeUnmount(() => {
             :rows="3"
             :maxlength="500"
             show-word-limit
-            placeholder="中文译名暂未生成，可点击右上角自动生成或手动填写"
+            placeholder="请核对原文并填写中文标题"
           />
           <p class="entry-original">英文原题：{{ selected.title }}</p>
         </template>
         <h3 v-else class="publish-title">{{ selected.title }}</h3>
-        <p class="muted">发布后将在对应社区频道展示智能视觉主图、内容速览与原文入口。</p>
+        <p class="muted">{{selected.reviewReason || '请核对标题、原文链接和发布频道。'}}</p>
         <el-select
           v-model="categoryId"
           placeholder="选择发布频道"
@@ -925,7 +905,7 @@ onBeforeUnmount(() => {
         <el-button
           type="primary"
           :loading="!!acting"
-          :disabled="!categoryId || (needsTranslation(selected) && !translatedTitle.trim())"
+          :disabled="!categoryId || (needsTranslation(selected) && !hasChinese(translatedTitle))"
           @click="publish"
         >
           确认发布
@@ -936,6 +916,29 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.policy { padding: 22px 26px; border-radius: 22px; margin: 18px 0; }
+.policy-line,.source-filter { display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+.policy-line,.policy details,.policy-data span,.policy-data small { font-size:13px; color:var(--muted); }
+.policy-line strong,.policy summary,.source-url {color:var(--brand-dark)}
+.storage {margin-left:auto; color:#ac570f; background:#ffebc8; padding:6px 12px; border-radius:20px}
+.storage.ready {color:#05654a;background:#d2f8ea}
+.daily-usage {font-size:13px;color:var(--brand-dark);margin:14px 0 0}
+.policy-data {display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:18px; padding:22px 0}
+.policy-data b {display:block; font-size:28px; margin-top:4px; color:var(--ink); font-variant-numeric:tabular-nums}
+.policy-data small {font-weight:400}
+.policy summary {cursor:pointer;width:fit-content}
+.policy details p {margin:8px 0;line-height:1.7}
+.source-filter {gap:8px;margin:22px 0 16px}
+.source-filter button,.source-filter input {font-size:13px; border-radius:18px; padding:9px 15px; background:var(--paper); color:var(--ink); border:1px solid var(--line)}
+.source-filter input {margin-left:auto;width:220px}
+.source-filter button[aria-pressed=true] {background:#185fd5;color:white;border-color:transparent}
+.source-info {margin-left:auto; font-size:12px; color:var(--muted)}
+.source-info summary {cursor:pointer}
+.source-info[open] {width:100%}
+.source-url {font-size:12px;display:block;overflow-wrap:anywhere}
+.feed-sources .source-card {min-width:0;overflow-wrap:anywhere}
+:global(.feed-confirmation .el-message-box__message p) {white-space:pre-wrap;overflow-wrap:anywhere;max-height:48vh;overflow:auto}
+
 .feed-heading {
   display: flex;
   justify-content: space-between;
@@ -982,7 +985,7 @@ onBeforeUnmount(() => {
 
 .feed-sources {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
   gap: 16px;
   margin-bottom: 26px;
 }

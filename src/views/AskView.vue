@@ -1,7 +1,8 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { askArticle } from '@/api/article'
+import { useVoice } from '@/composables/useVoice'
+import { askStream } from '@/api/askStream'
 import { formatTime } from '@/utils/format'
 import AppIcon from '@/components/AppIcon.vue'
 import AnswerText from '@/components/AnswerText.vue'
@@ -16,17 +17,64 @@ const providerName = computed(
     ai.configuration?.provider,
 )
 const question = ref('')
-const answer = ref('')
 const submittedQuestion = ref('')
+const context = ref(null)
+const timings = ref({})
+let sentAt = null
+function markSpeech() {
+  if (sentAt !== null && timings.value.speech == null) {
+    timings.value.speech = Math.round(performance.now() - sentAt)
+  }
+}
+const { phase, seconds, message, speaking, autoplay, speech, cancel, finish, record, replay, asrMs } =
+  useVoice(question, submittedQuestion, markSpeech)
+function manualReplay() {
+  sentAt = null
+  replay(answer.value + spokenTitles.value)
+}
+function readCommand(text) {
+  submitQuestion(text, true, true)
+}
+const voiceBusy = computed(() => phase.value !== 'idle')
+const answer = ref('')
+const lastLocal = ref(false)
 const references = ref([])
+const spokenTitles = computed(() => lastLocal.value && !references.value.some(r => answer.value.includes('《' + r.title + '》'))
+  ? references.value.slice(0, 3).map((item, index) => '第' + (index + 1) + '篇，' + item.title + '。').join('')
+  : '')
 const loading = ref(false)
 const errorMessage = ref('')
+const notice = ref('')
+const status = ref('')
+let current
+function accountChanged(event) {
+  if (event.key !== 'token' && event.key !== null) return
+  stop()
+  current = null
+  loading.value = false
+  reset()
+}
+onBeforeUnmount(() => {
+  current?.abort()
+  window.removeEventListener('storage', accountChanged)
+})
+function stop() {
+  speech.stop()
+  current?.abort()
+}
+function beginRecording() {
+  stop()
+  record()
+}
+watch(autoplay, enabled => { if (!enabled) speech.stop() })
 const suggestions = [
+  '有哪些频道？',
+  '根据我的兴趣推荐几篇文章',
   '找几篇关于 AI Agent 的开发实践',
   '最近一周有哪些科技相关的文章？',
   '推荐几篇适合入门 Spring Boot 的内容',
 ]
-const ready = computed(() => question.value.trim().length > 0 && !loading.value)
+const ready = computed(() => question.value.trim().length > 0 && !loading.value && !voiceBusy.value)
 
 watch(
   () => route.query.q,
@@ -37,9 +85,10 @@ watch(
 )
 
 onMounted(() => {
+  window.addEventListener('storage', accountChanged)
+  if (route.query.brief === 'personal') submitQuestion('生成推荐简报', true)
   ai.loadStatus()
   ai.loadProviders().catch(() => {})
-  ai.openSettings()
 })
 
 function clearApi() {
@@ -47,38 +96,78 @@ function clearApi() {
   ai.loadStatus()
 }
 
-async function submitQuestion(text = question.value) {
+async function submitQuestion(text = question.value, local = false, forceAudio = false) {
   const value = String(text).trim()
-  if (!value || loading.value) return
-  const mode = ai.mode
+  if (!value || loading.value || voiceBusy.value) return
+  lastLocal.value = local
+  const mode = local ? 'local' : ai.mode
   const config = mode === 'custom' ? ai.snapshot() : null
   if ((mode === 'custom' && !config) || (mode === 'platform' && !ai.trialReady)) {
     ai.openSettings()
     return
   }
+  message.value = ''
+  speech.stop()
+  const readAloud = forceAudio || autoplay.value
+  timings.value = { asr: asrMs.value }
+  asrMs.value = null
+  sentAt = null
+  if (readAloud) speech.begin()
   question.value = value
   submittedQuestion.value = value
   loading.value = true
   answer.value = ''
+  status.value = '正在连接…'
+  notice.value = ''
   references.value = []
   errorMessage.value = ''
+  const controller = new AbortController()
+  current = controller
+  const timeout = setTimeout(() => controller.abort('timeout'), 125000)
   try {
-    const response = await askArticle(value, mode, config)
-    answer.value = response.data.answer
-    references.value = response.data.references || []
+    const start = performance.now()
+    if (readAloud) sentAt = start
+    const bookmark = await askStream(value, mode, config, controller.signal, ({ type, value: data }) => {
+      if (controller.signal.aborted) return
+      if (type === 'status') status.value = data
+      if (type === 'notice') notice.value = data
+      if (type === 'delta') {
+        if (timings.value.first == null && data.trim()) timings.value.first = Math.round(performance.now() - start)
+        answer.value += data
+        if (readAloud) speech.push(data)
+      }
+      if (type === 'references') references.value = data
+    }, context.value?.id)
+    if (controller.signal.aborted) return
+    timings.value.done = Math.round(performance.now() - start)
+    context.value = bookmark?.id ? bookmark : null
+    if (readAloud) speech.push(spokenTitles.value, true)
   } catch (error) {
-    errorMessage.value =
-      error.code === 'ECONNABORTED'
-        ? '这次搜索用时较长，请稍后重新提问。'
-        : error.response?.data?.message || error.message || 'AI 搜索暂时不可用，请稍后再试。'
+    if (current !== controller) return
+    speech.stop()
+    const message = controller.signal.aborted
+      ? controller.signal.reason === 'timeout' ? '搜索超时，请重试。' : '已停止生成。'
+      : error.message || '连接中断，请稍后重试。'
+    if (answer.value) notice.value = message + ' 以下为部分回答。'
+    else errorMessage.value = message
   } finally {
-    loading.value = false
-    if (mode === 'platform') ai.loadStatus()
+    clearTimeout(timeout)
+    if (current === controller) {
+      current = null
+      loading.value = false
+      if (mode === 'platform') ai.loadStatus()
+    }
   }
 }
 
 function reset() {
   if (loading.value) return
+  speech.stop()
+  cancel()
+  context.value = null
+  sentAt = null
+  asrMs.value = null
+  timings.value = {}
   answer.value = ''
   submittedQuestion.value = ''
   question.value = ''
@@ -90,16 +179,15 @@ function reset() {
 <template>
   <section class="ask-workspace surface">
     <aside class="ask-sidebar">
-      <span class="eyebrow">BOOM AI · INSIGHTS</span>
-      <h2>把内容，<br />聊明白。</h2>
-      <p>从一个问题出发，检索社区真实发布的文章。</p>
-      <button class="button button-secondary" :disabled="loading" @click="reset">
+      <h2>提问工具</h2>
+
+      <button type="button" class="button button-secondary" :disabled="loading" @click="reset">
         <AppIcon name="pen" :size="15" />
         重新提问
       </button>
       <div class="search-boundary">
         <AppIcon name="shield" :size="18" />
-        <span>搜索社区已发布内容<br />每次提问独立检索</span>
+        <span>仅检索已发布的文章<br />输入引用编号可继续追问</span>
       </div>
       <RouterLink class="text-action" to="/search">
         切换关键词搜索
@@ -109,9 +197,8 @@ function reset() {
 
     <main class="ask-main">
       <header class="ask-heading">
-        <span class="eyebrow">SEARCH WITH SOURCES</span>
         <h1>你想了解什么？</h1>
-        <p>让 AI 检索社区文章，带着可核对的引用回答你。</p>
+        <p>回答附有文章出处，可点开核对。</p>
       </header>
 
       <div class="api-banner">
@@ -129,7 +216,7 @@ function reset() {
               ai.statusError ||
               (ai.status?.enabled
                 ? `今日剩余 ${ai.status.quota.remaining} / ${ai.status.quota.dailyLimit} 次 · 全站今日剩余 ${ai.status.quota.siteRemaining} 次`
-                : '平台尚未开放免费体验，可选择自己的 API。')
+                : '可直接使用本地检索，或配置自己的 API。')
             }}
           </p>
         </div>
@@ -141,11 +228,22 @@ function reset() {
         </button>
       </div>
 
+      <div class="listen-bar">
+        <div>
+          <strong>我的推荐简报</strong>
+          <small>从当前推荐选取最多三篇，附推荐理由。输入主题后可用「仅本地检索」查找相关原文。</small>
+        </div>
+        <button type="button" class="button button-secondary" :disabled="loading || voiceBusy"
+          @click="submitQuestion('生成推荐简报', true)">生成简报</button>
+        <button type="button" class="button button-secondary" :disabled="loading || voiceBusy"
+          @click="readCommand('播放我的语音简报')">生成并朗读</button>
+      </div>
+
       <div v-if="!submittedQuestion" class="ask-intro">
         <span class="intro-spark">✦</span>
-        <h2>好问题，是发现的开始。</h2>
+        <h2>试试这些问题</h2>
         <div class="question-suggestions">
-          <button v-for="suggestion in suggestions" :key="suggestion" @click="question = suggestion">
+          <button v-for="suggestion in suggestions" :key="suggestion" :disabled="voiceBusy" @click="question = suggestion">
             {{ suggestion }}
             <AppIcon name="external" :size="15" />
           </button>
@@ -155,12 +253,13 @@ function reset() {
       <div v-else class="answer-area" aria-live="polite">
         <div class="question-bubble">{{ submittedQuestion }}</div>
 
-        <div v-if="loading" class="answer-loading">
+        <p v-if="notice" role="status">{{ notice }}</p>
+        <div v-if="loading && !answer" class="answer-loading">
           <div class="answer-label">
             <AppIcon name="spark" :size="18" />
             BOOM AI
           </div>
-          <p>正在检索社区内容并生成回答…</p>
+          <p>{{ status }}</p>
           <el-skeleton :rows="3" animated />
           <span>工具检索和模型生成可能需要一些时间。</span>
         </div>
@@ -169,7 +268,7 @@ function reset() {
           <AppIcon name="refresh" :size="22" />
           <h3>这次没能完成搜索</h3>
           <p>{{ errorMessage }}</p>
-          <button class="button button-secondary" @click="submitQuestion(submittedQuestion)">
+          <button class="button button-secondary" @click="submitQuestion(submittedQuestion, lastLocal)">
             重试这次提问
           </button>
           <RouterLink to="/search" class="text-action">也可以使用关键词搜索</RouterLink>
@@ -191,16 +290,19 @@ function reset() {
               v-for="(reference, index) in references"
               :key="reference.id"
               class="reference-item"
-              :to="{ name: 'read', params: { id: reference.id }, query: { mode: 'ask' } }"
+              :to="{ name: 'read', params: { id: reference.id }, query: { mode: 'ask' },
+                state: { citation: reference.sourceUrl ? null : reference.excerpt || null, citedId: reference.id } }"
             >
-              <span class="reference-number">{{ index + 1 }}</span>
+              <span class="reference-number">{{ !loading && context?.selected ? context.selected : index + 1 }}</span>
               <span class="reference-copy">
                 <strong>{{ reference.title }}</strong>
+                <small v-if="reference.recommendationReason">推荐理由 · {{ reference.recommendationReason }}</small>
+                <small v-if="!reference.sourceUrl">{{reference.excerpt ? '打开并定位正文摘录' : '无精确摘录，打开文章浏览'}}</small>
                 <span>
                   {{
                     reference.sourceUrl
                       ? '站内仅保存来源信息，打开卡片前往原网站阅读。'
-                      : reference.summary || '打开文章查看完整内容'
+                      : reference.excerpt ? '正文摘录 · ' + reference.excerpt : reference.summary || '打开文章查看完整内容'
                   }}
                 </span>
                 <small>
@@ -213,28 +315,64 @@ function reset() {
             </RouterLink>
           </section>
 
-          <p v-else class="no-references">
+          <p v-else-if="!loading && !notice" class="no-references">
             本次没有检索到可引用的站内文章。可以换一个关键词或时间范围再试。
           </p>
-          <p class="answer-footnote">AI 回答可能存在偏差，重要信息请打开引用文章核对。</p>
+          <p v-if="!notice && !loading" class="answer-footnote">AI 回答可能存在偏差，重要信息请打开引用文章核对。</p>
         </article>
       </div>
+
+      <div v-if="context && !loading" class="follow-row">
+        <span>上轮共 {{ context.count }} 篇{{ context.selected ? ' · 当前第 ' + context.selected + ' 篇' : '' }}</span>
+        <button v-if="context.more" class="text-action" :disabled="voiceBusy"
+          @click="readCommand('继续读下去')">继续读下去</button>
+        <button v-if="context.selected && context.selected < context.count" class="text-action"
+          :disabled="voiceBusy" @click="readCommand('下一篇')">读下一篇</button>
+        <button v-for="n in Math.min(3, context.count)" :key="n" class="text-action"
+          :disabled="voiceBusy" @click="readCommand('读第' + n + '篇')">读第 {{ n }} 篇</button>
+        <small>可输入“第二篇讲了什么”，选择仅本地检索。引用保留 15 分钟。</small>
+      </div>
+      <details v-if="timings.first != null || timings.done != null" class="latencies">
+        <summary>本轮耗时</summary>
+        <span v-if="timings.asr != null">转写往返 {{ timings.asr }} ms</span>
+        <span v-if="timings.first != null">首段文字 {{ timings.first }} ms</span>
+        <span v-if="timings.done != null">回答完成 {{ timings.done }} ms</span>
+        <span v-if="timings.speech != null">朗读开始 {{ timings.speech }} ms</span>
+        <small>转写单独计时，其余从发送问题开始。朗读时间取浏览器开始事件，不代表实际出声。</small>
+      </details>
 
       <form class="ask-composer" @submit.prevent="submitQuestion()">
         <label class="sr-only" for="ai-question">向 AI 提问</label>
         <textarea
           id="ai-question"
           v-model="question"
-          :disabled="loading"
+          :disabled="loading || voiceBusy"
           maxlength="200"
           rows="3"
           placeholder="例如：帮我找几篇关于 Spring Boot 的 Agent 开发实践"
           @keydown.ctrl.enter.prevent="submitQuestion()"
         ></textarea>
+        <div class="voice-controls">
+          <button v-if="phase === 'idle'" type="button" class="text-action" @click="beginRecording">
+            {{ loading || speaking ? '打断并录音' : '语音输入' }}
+          </button>
+          <button v-if="phase === 'recording'" type="button" class="text-action recording" @click="finish">
+            结束录音 · {{ seconds }}/20 秒
+          </button>
+          <span v-if="phase === 'permission'">等待麦克风授权…</span>
+          <span v-if="phase === 'processing'">正在转写…</span>
+          <button v-if="voiceBusy" type="button" class="text-action" @click="cancel">取消</button>
+          <label><input v-model="autoplay" type="checkbox" :disabled="loading" /> 自动朗读回答</label>
+          <button v-if="speaking" type="button" class="text-action" @click="speech.stop()">停止朗读</button>
+          <button v-else-if="answer && !loading && !voiceBusy" type="button" class="text-action" @click="manualReplay">朗读回答</button>
+        </div>
+        <p class="voice-note" role="status">{{ message || '录音发往 BOOM 服务器离线转写，确认后才发送问题。' }}</p>
         <div class="composer-footer">
-          <span>每次独立检索 · {{ question.length }}/200 · Ctrl + Enter 发送</span>
-          <button class="button button-primary" type="submit" :disabled="!ready">
-            {{ loading ? '搜索中…' : '发送问题' }}
+          <span>{{ question.length }}/200 · Ctrl + Enter 发送</span>
+          <button v-if="loading" type="button" class="button button-secondary" @click="stop">停止生成</button>
+          <button v-else type="button" class="text-action" :disabled="!ready" @click="submitQuestion(question, true)">仅本地检索</button>
+          <button v-if="!loading" class="button button-primary" type="submit" :disabled="!ready">
+            发送问题
             <AppIcon name="arrow" :size="17" />
           </button>
         </div>
@@ -570,6 +708,18 @@ function reset() {
   margin-left: 16px;
 }
 
+.listen-bar, .follow-row {
+  display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap;
+  padding: 14px 16px; margin: 14px 0; background: #f3f7fc; border-radius: 14px; font-size: 13px;
+}
+.listen-bar { justify-content: space-between; }
+.listen-bar small, .follow-row small, .latencies small {
+  display: block; color: var(--muted); margin-top: 4px; font-size: 12px; line-height: 1.6;
+}
+.follow-row small { width: 100%; }
+.latencies { font-size: 12px; margin: 10px 0; color: var(--muted); }
+.latencies summary { cursor: pointer; }
+.latencies span { display: inline-block; margin: 6px 16px 0 0; font-variant-numeric: tabular-nums; }
 .ask-composer {
   border: 1px solid rgba(15, 23, 42, 0.12);
   border-radius: 16px;
@@ -598,8 +748,14 @@ function reset() {
   line-height: 1.75;
 }
 
+.voice-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; font-size: 13px; }
+.voice-controls label { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+.voice-controls input { accent-color: var(--brand); }
+.voice-controls .recording { color: #ae312a; }
+.voice-note { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
 .composer-footer {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 14px;

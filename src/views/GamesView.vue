@@ -74,11 +74,9 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="games-page">
-    <header class="page-heading">
+    <header v-if="state !== 'playing'" class="page-heading">
       <div>
-        <span class="eyebrow">TAKE A LITTLE BREAK</span>
         <h1>休闲小游戏</h1>
-        <p>发现和创作之间，给自己一点轻松的时间。</p>
       </div>
       <RouterLink to="/" class="button button-secondary">
         <AppIcon name="back" :size="16" />
@@ -92,8 +90,8 @@ onBeforeUnmount(() => {
           <AppIcon name="game" :size="23" />
         </span>
         <div>
-          <h2>合成小游戏</h2>
-          <span>融合！山团团！ · 来玩一局，换换思路。</span>
+          <h2>融合！山团团！</h2>
+          <span v-if="state === 'playing'" class="orientation-tip">横屏游玩，画面更大</span>
         </div>
         <div v-if="state === 'playing'" class="game-controls">
           <button class="text-action" :disabled="frameLoading" @click="togglePause">
@@ -110,9 +108,9 @@ onBeforeUnmount(() => {
         <div class="game-symbol" aria-hidden="true">
           <AppIcon name="game" :size="46" />
         </div>
-        <h3>{{ state === 'error' ? '游戏暂时无法打开' : '让灵感，休息一下。' }}</h3>
+        <h3>{{ state === 'error' ? '游戏暂时无法打开' : '合成小游戏' }}</h3>
         <p v-if="state === 'error'" role="alert">游戏还没有准备好，请稍后重试。</p>
-        <p v-else>点击开始，进入合成小游戏。退出或刷新后，本局进度会重置。</p>
+        <p v-else>退出或刷新后，本局进度会重置。</p>
         <button
           ref="startButton"
           class="button button-primary"
@@ -157,6 +155,8 @@ onBeforeUnmount(() => {
 }
 
 .game-panel {
+  min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   border-radius: 20px;
 }
@@ -250,13 +250,18 @@ onBeforeUnmount(() => {
 
 .game-player {
   position: relative;
-  background: #f8fafc;
+  container-type: inline-size;
+  background: var(--soft);
 }
+
+.orientation-tip { display: none; }
 
 .game-frame {
   display: block;
   width: 100%;
-  height: 720px;
+  height: min(720px, calc(100vh - 180px));
+  height: min(720px, calc(100dvh - 180px));
+  min-height: 0;
   border: 0;
 }
 
@@ -272,5 +277,105 @@ onBeforeUnmount(() => {
   border-radius: 999px;
   font-size: 12px;
   pointer-events: none;
+}
+
+@media (max-width: 780px) {
+  .games-page .game-panel.surface {
+    padding: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .game-heading {
+    flex-wrap: wrap;
+    gap: 10px 12px;
+    padding: 12px 14px;
+  }
+
+  .game-heading-icon {
+    width: 38px;
+    height: 38px;
+    border-radius: 11px;
+    flex-shrink: 0;
+  }
+
+  .game-heading > div:not(.game-controls) {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .game-heading h2 {
+    font-size: 16px;
+    line-height: 1.3;
+  }
+
+  .game-heading > div > .orientation-tip {
+    display: block;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+
+  .game-controls {
+    margin-left: 0;
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    padding-top: 2px;
+  }
+
+  .game-controls .text-action {
+    justify-content: center;
+    min-height: 44px;
+    padding: 0 12px;
+    font-size: 13px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--soft);
+    white-space: nowrap;
+  }
+
+  .game-launch {
+    min-height: 320px;
+    padding: 40px 18px;
+  }
+
+  .game-frame {
+    height: min(720px, calc(100vh - 210px));
+    height: min(720px, calc(100dvh - 210px));
+    min-height: 0;
+  }
+}
+
+@media (max-height: 560px) {
+  .games-page .game-panel.surface {
+    padding: 0;
+  }
+
+  .game-heading {
+    padding: 10px 14px;
+    gap: 10px;
+  }
+
+  .game-controls .text-action {
+    min-height: 40px;
+  }
+
+  .game-frame {
+    height: max(220px, calc(100vh - 132px));
+    height: max(220px, calc(100dvh - 132px));
+    min-height: 0;
+  }
+}
+/* Keep the embedded landscape game upright on narrow portrait screens. */
+.game-frame { max-height: 65cqw; }
+
+@media (orientation: landscape) and (max-height: 560px) {
+  .game-heading .orientation-tip, .game-heading .game-heading-icon { display: none; }
+  .game-heading .game-controls { width: auto; margin-left: auto; display: flex; gap: 10px; }
+}
+
+@media (min-width: 641px) and (max-width: 990px) and (orientation: portrait) {
+  .game-heading .orientation-tip { display: block; }
 }
 </style>

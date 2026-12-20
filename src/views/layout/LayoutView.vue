@@ -1,4 +1,5 @@
 <script setup>
+import BrandMark from '@/components/BrandMark.vue'
 import { computed, onMounted } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/stores/user'
@@ -35,7 +36,7 @@ async function handleCommand(command) {
 <template>
   <el-container class="layout">
     <el-aside width="220px" class="layout-aside">
-      <div class="logo"><span class="logo-boom">BOOM！</span><span class="logo-name">大事件</span></div>
+      <div class="layout-brand"><BrandMark /></div>
       <el-menu :default-active="route.path" router>
         <el-menu-item index="/">首页</el-menu-item>
         <el-menu-item index="/search">搜索</el-menu-item>
@@ -83,29 +84,7 @@ async function handleCommand(command) {
   border-right: 1px solid rgba(255, 255, 255, 0.55);
 }
 
-.logo {
-  height: 60px;
-  line-height: 60px;
-  text-align: center;
-  font-size: 18px;
-  font-weight: 600;
-  letter-spacing: 0.5px;
-  white-space: nowrap;
-  overflow: hidden;
-}
-
-.logo-boom {
-  font-weight: 800;
-  background: linear-gradient(120deg, #4a6fa5, #8fa6c4);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  margin-right: 2px;
-}
-
-.logo-name {
-  color: var(--el-text-color-primary);
-}
+.layout-brand { display:flex; justify-content:center; align-items:center; height:60px; }
 
 .layout-aside :deep(.el-menu) {
   border-right: none;

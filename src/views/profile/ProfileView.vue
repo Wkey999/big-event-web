@@ -195,9 +195,7 @@ function switchSection(section) {
   <section class="profile-page">
     <header class="profile-page-heading">
       <div>
-        <span class="eyebrow">PERSONAL SPACE · MAKE IT YOURS</span>
         <h1>个人中心</h1>
-        <p>定制你的社区数字名片，管理个人资料与安全凭据。</p>
       </div>
       <RouterLink to="/" class="button button-secondary">
         回到社区
@@ -206,11 +204,9 @@ function switchSection(section) {
     </header>
 
     <div class="settings-layout">
-      <!-- 左侧得物潮流铭牌 + 导航卡 -->
+      <!-- 个人资料与导航 -->
       <aside class="identity-card surface">
-        <div class="identity-cover" aria-hidden="true">
-          <span>BOOM ID // PASS</span>
-        </div>
+        <div class="identity-cover" aria-hidden="true"></div>
         <div class="identity-summary">
           <UserAvatar :size="104" :src="infoForm.avatar || undefined" class="identity-avatar">
             {{ avatarText }}
@@ -219,7 +215,7 @@ function switchSection(section) {
           <p>@{{ userStore.userInfo?.username || '—' }}</p>
           <span class="identity-role">
             <span></span>
-            {{ userStore.userInfo?.role === 1 ? '管理员' : '社区认证成员' }}
+            {{ userStore.userInfo?.role === 1 ? '管理员' : '社区成员' }}
           </span>
         </div>
 
@@ -539,7 +535,9 @@ function switchSection(section) {
 .profile-page-heading {
   display: flex;
   justify-content: space-between;
-  align-items: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-bottom: 22px;
 }
 
@@ -550,12 +548,6 @@ function switchSection(section) {
   margin: 4px 0;
   line-height: 1.3;
   color: var(--ink);
-}
-
-.profile-page-heading p {
-  font-size: 13px;
-  color: var(--muted);
-  margin: 0;
 }
 
 .settings-layout {
@@ -573,7 +565,7 @@ function switchSection(section) {
 
 .identity-cover {
   height: 92px;
-  background: linear-gradient(135deg, #0a0d14 0%, #1e293b 65%, #0052cc 100%);
+  background: radial-gradient(ellipse at 80% 10%, #74d0ff88, transparent 55%), linear-gradient(120deg, #122a57, #1b64dc 65%, #328eff);
   position: relative;
   overflow: hidden;
 }
@@ -596,16 +588,6 @@ function switchSection(section) {
   top: -99px;
   width: 230px;
   height: 230px;
-}
-
-.identity-cover > span {
-  position: absolute;
-  top: 16px;
-  left: 20px;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 1.8px;
-  color: rgba(255, 255, 255, 0.72);
 }
 
 .identity-summary {

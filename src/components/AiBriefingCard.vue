@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 import { askArticle } from '@/api/article'
 import { useAiSettingsStore } from '@/stores/aiSettings'
 import AppIcon from './AppIcon.vue'
@@ -15,7 +15,8 @@ const props = defineProps({
 })
 
 const ai = useAiSettingsStore()
-const briefType = ref('weekly')
+const router = useRouter()
+const briefType = ref(import.meta.env.VITE_BOOM_SANDBOX === 'true' ? 'personal' : 'weekly')
 const loading = ref(false)
 const aiAnswer = ref('')
 const aiReferences = ref([])
@@ -76,6 +77,7 @@ const mustReadPicks = computed(() => {
 })
 
 const statusLabel = computed(() => {
+  if (briefType.value === 'personal') return '本地推荐 · 无需模型密钥'
   if (ai.mode === 'custom') {
     return ai.configured ? `已就绪 · 自有 API (${ai.configuration.model})` : '待配置自有 API'
   }
@@ -92,6 +94,9 @@ onMounted(() => {
 
 async function generateBriefing() {
   if (loading.value) return
+  if (briefType.value === 'personal') {
+    return router.push({name: 'ask', query: {brief: 'personal'}})
+  }
   const mode = ai.mode
   const config = mode === 'custom' ? ai.snapshot() : null
   if ((mode === 'custom' && !config) || (mode === 'platform' && !ai.trialReady)) {
@@ -149,7 +154,7 @@ async function generateBriefing() {
           @click="generateBriefing"
         >
           <AppIcon :name="loading ? 'refresh' : 'spark'" :size="13" />
-          {{ loading ? '生成中…' : aiAnswer ? '重新生成' : '一键生成' }}
+          {{ briefType === 'personal' ? '生成推荐简报' : loading ? '生成中…' : aiAnswer ? '重新生成' : '一键生成' }}
         </button>
         <button
           v-if="aiAnswer || errorMsg"
@@ -272,7 +277,7 @@ async function generateBriefing() {
             @click="generateBriefing"
           >
             <AppIcon :name="loading ? 'refresh' : 'spark'" :size="14" />
-            {{ loading ? 'AI 正在检索总结…' : aiAnswer ? '重新生成总结' : 'AI 一键生成周报' }}
+            {{ briefType === 'personal' ? '生成推荐简报' : loading ? 'AI 正在检索总结…' : aiAnswer ? '重新生成总结' : 'AI 一键生成周报' }}
           </button>
         </div>
 
@@ -304,11 +309,12 @@ async function generateBriefing() {
         <div v-else class="standby-card">
           <div class="standby-top">
             <span class="standby-code">{{ currentModeObj.badge }}</span>
-            <span class="standby-hint">按需调用 Spring AI · 不自动消耗额度</span>
+            <span class="standby-hint">{{ briefType === 'personal' ? '本地推荐 · 不消耗额度' : '按需调用 Spring AI · 不自动消耗额度' }}</span>
           </div>
-          <h3>用 AI 快速浓缩本周技术热点与必读清单</h3>
+          <h3>{{ briefType === 'personal' ? '从你的推荐流中挑选三篇文章' : '用 AI 快速浓缩本周技术热点与必读清单' }}</h3>
           <p>
-            点击右上角 <strong>「AI 一键生成周报」</strong>，自动检索站内近 7 天文章并结合你的阅读偏好生成带真实引用的周报。
+            <template v-if="briefType === 'personal'">选择「生成推荐简报」，查看当前推荐前三篇及推荐理由，点击引用核对原文。</template>
+            <template v-else>点击右上角生成速览，检索站内文章并结合你的阅读偏好生成带引用的总结。</template>
           </p>
         </div>
       </div>

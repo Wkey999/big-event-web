@@ -10,6 +10,7 @@
     "check:build": "node scripts/check-build.mjs"
   },
   "dependencies": {
+    "@lucide/vue": "1.94.0",
     "@wangeditor/basic-modules": "^1.1.7",
     "@wangeditor/code-highlight": "^1.0.3",
     "@wangeditor/core": "^1.1.19",

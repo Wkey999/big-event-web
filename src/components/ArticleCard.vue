@@ -160,6 +160,9 @@ const path = computed(() => ({
       <!-- 正文内容区：纯净流只展示标题，文字流展示标题 + 内容速览框 -->
       <div class="card-body">
         <h2 class="card-title">{{ title }}</h2>
+        <small v-if="mode === 'recommend' && article.recommendationReason" class="reason">
+          {{ article.recommendationReason }}
+        </small>
         <div v-if="isTextFlow" class="card-digest-box">
           <span class="digest-label">内容速览</span>
           <p class="card-excerpt">{{ summaryText }}</p>
@@ -202,6 +205,7 @@ const path = computed(() => ({
 </template>
 
 <style scoped>
+.reason { font-size: 12px; line-height: 1.5; color: var(--brand); }
 .article-card {
   position: relative;
   display: flex;

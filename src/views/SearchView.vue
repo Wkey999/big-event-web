@@ -1,5 +1,6 @@
 <script setup>
-import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useCovers } from '@/composables/useCovers'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { listCategories } from '@/api/category'
 import { searchArticles } from '@/api/article'
@@ -10,14 +11,20 @@ import ContentState from '@/components/ContentState.vue'
 const route = useRoute()
 const router = useRouter()
 const PAGE_SIZE = 10
-const filters = reactive({ keyword: '', categoryId: undefined, timeRange: 'all', orderBy: 'latest' })
+const filters = reactive({ keyword: '', categoryId: undefined, timeRange: 'all', orderBy: 'hybrid' })
 const categories = ref([])
 const items = ref([])
 const total = ref(0)
 const page = ref(1)
+const resultPage = ref(1)
+const scope = ref('')
+const names = computed(() => Object.fromEntries(categories.value.map(c => [c.id,c.categoryName])))
+const {cards, failedCovers} = useCovers(items, names, scope, resultPage)
 const loading = ref(false)
 const error = ref(false)
 const searched = ref(false)
+const strategies = { hybrid: '混合检索', bm25: '关键词相关度', vector: '语义检索', latest: '最新发布', popular: '最受欢迎' }
+const searchNote = ref('')
 const activeKeyword = ref('')
 let version = 0
 
@@ -48,6 +55,7 @@ async function fetchResults() {
   loading.value = true
   error.value = false
   try {
+    const requested = filters.orderBy
     const response = await searchArticles({
       keyword,
       categoryId: filters.categoryId,
@@ -58,6 +66,15 @@ async function fetchResults() {
       pageSize: PAGE_SIZE,
     })
     if (current !== version) return
+    const { strategy, limited } = response.data
+    const notes = []
+    if (strategy && strategy !== requested) {
+      notes.push(strategy === 'latest' ? '排序服务不可用，已切换到关键词匹配，按最新发布排序。' : '语义模型不可用，已使用关键词相关度排序。')
+    }
+    if (limited) notes.push('仅对筛选后最新的 300 篇内容排序，可缩小时间或频道范围。')
+    searchNote.value = notes.join(' ')
+    scope.value = JSON.stringify([keyword,filters.categoryId,filters.timeRange,requested,route.query.authorId])
+    resultPage.value = page.value
     items.value = response.data.items || []
     total.value = response.data.total || 0
   } catch {
@@ -101,7 +118,7 @@ watch(
     filters.keyword = String(q.keyword || '').slice(0, 100)
     filters.categoryId = Number(q.categoryId) > 0 ? Number(q.categoryId) : undefined
     filters.timeRange = ['all', '1d', '7d', '30d'].includes(q.timeRange) ? q.timeRange : 'all'
-    filters.orderBy = q.orderBy === 'popular' ? 'popular' : 'latest'
+    filters.orderBy = Object.hasOwn(strategies, q.orderBy) ? q.orderBy : 'hybrid'
     page.value = Math.max(1, Math.min(100000, Math.floor(Number(q.pageNum)) || 1))
     fetchResults()
   },
@@ -122,9 +139,7 @@ onBeforeUnmount(() => version++)
   <section class="search-page">
     <header class="page-heading">
       <div>
-        <span class="eyebrow">FIND SOMETHING WORTH READING</span>
-        <h1>找到你想读的。</h1>
-        <p>按关键词精准检索社区内容，或者换个方式直接向 AI 提问。</p>
+        <h1>搜索社区</h1>
       </div>
       <RouterLink
         class="button button-secondary"
@@ -170,8 +185,7 @@ onBeforeUnmount(() => version++)
           <el-option label="最近30天" value="30d" />
         </el-select>
         <el-select v-model="filters.orderBy" aria-label="排序">
-          <el-option label="最新发布" value="latest" />
-          <el-option label="最受欢迎" value="popular" />
+          <el-option v-for="(label, key) in strategies" :key="key" :label="label" :value="key" />
         </el-select>
         <button
           class="text-action"
@@ -183,6 +197,7 @@ onBeforeUnmount(() => version++)
       </div>
     </form>
 
+    <p v-if="searched && !loading && !error && searchNote" class="result-count" role="status">{{ searchNote }}</p>
     <div v-if="loading" class="search-skeleton surface">
       <el-skeleton :rows="8" animated />
     </div>
@@ -216,22 +231,22 @@ onBeforeUnmount(() => version++)
       <p class="result-count">与「{{ activeKeyword }}」相关的 {{ total }} 篇内容</p>
       <div class="result-list">
         <article
-          v-for="item in items"
+          v-for="item in cards"
           :key="item.id"
           class="result-card surface"
-          :class="{ 'has-cover': Boolean(item.coverImg) }"
+          :class="{ 'has-cover': Boolean(item.cover) }"
         >
           <RouterLink
-            v-if="item.coverImg"
+            v-if="item.cover"
             class="result-cover"
             :to="{ name: 'read', params: { id: item.id }, query: { mode: 'search' } }"
             :aria-label="item.title"
           >
             <img
-              :src="item.coverImg"
+              :src="item.cover"
               :alt="item.title"
               loading="lazy"
-              @error="$event.target.closest('.result-cover').style.display = 'none'"
+              @error="failedCovers.add(item.cover)"
             />
           </RouterLink>
           <div class="result-body">
@@ -372,6 +387,8 @@ onBeforeUnmount(() => version++)
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 22px;
+  min-width: 0;
+  max-width: 100%;
   padding: 22px 24px;
   transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
@@ -408,8 +425,9 @@ onBeforeUnmount(() => version++)
 
 .result-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 6px 10px;
   font-size: 11.5px;
   color: var(--muted);
 }
@@ -417,6 +435,7 @@ onBeforeUnmount(() => version++)
 .meta-author {
   font-weight: 600;
   color: var(--text);
+  overflow-wrap: anywhere;
 }
 
 .meta-external {
@@ -429,6 +448,7 @@ onBeforeUnmount(() => version++)
 }
 
 .result-title {
+  display: block;
   text-decoration: none;
 }
 
@@ -438,6 +458,7 @@ onBeforeUnmount(() => version++)
   line-height: 1.5;
   margin: 10px 0 8px;
   color: var(--ink);
+  overflow-wrap: anywhere;
   transition: color 0.18s ease;
 }
 
@@ -450,6 +471,7 @@ onBeforeUnmount(() => version++)
   color: var(--text);
   line-height: 1.75;
   margin: 0 0 16px;
+  overflow-wrap: anywhere;
 }
 
 .search-hit {
@@ -462,9 +484,10 @@ onBeforeUnmount(() => version++)
 
 .result-footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px 12px;
 }
 
 .result-footer > span {
@@ -487,5 +510,29 @@ onBeforeUnmount(() => version++)
 .search-pagination {
   justify-content: center;
   margin: 30px 0;
+}
+
+@media (max-width: 640px) {
+  .result-card,
+  .result-card.has-cover {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  .result-cover {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 9;
+  }
+
+  .result-title h2 {
+    font-size: 16px;
+    line-height: 1.45;
+    margin: 8px 0 6px;
+  }
+
+  .result-summary {
+    margin-bottom: 12px;
+  }
 }
 </style>

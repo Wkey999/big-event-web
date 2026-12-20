@@ -1,4 +1,5 @@
 import request from '@/utils/request'
+export const getFeedOverview = () => request.get('/admin/feeds/overview')
 export const listFeedSources = () => request.get('/admin/feeds/sources')
 export const listFeedEntries = params => request.get('/admin/feeds/entries', { params })
 export const collectFeed = key => request.post(`/admin/feeds/${key}/collect`, {}, { timeout: 180000 })

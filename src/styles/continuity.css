@@ -1,0 +1,170 @@
+/* Shared material tokens. The editor canvas and external game keep their own palette. */
+:root {
+  --page:#eaf1fc; --brand:#2469dc; --brand-dark:#1655ba; --ink:#142239;
+  --muted:#496280; --glass-bg:#ffffffa8; --glass-bg-strong:#ffffffd9;
+  --glass-bg-subtle:#fff8; --line:#35557720; --soft:#417ef017;
+  --glass-shadow:inset 0 1px 1px white,0 8px 30px #22447712;
+  --glass-border:1px solid #ffffffa6; --radius:18px; --radius-lg:24px;
+  --sky:radial-gradient(ellipse at 10% 20%,#bddcff,transparent 60%),radial-gradient(ellipse at 90% 80%,#cbcfff99,transparent 65%);
+}
+:root.boom-dark {
+  color-scheme:dark;
+  --ink:#f4f7ff; --ink-soft:#e1e9fa; --text:#d2deef; --muted:#b4c3da;
+  --brand:#94c2ff; --brand-dark:#b1d1ff; --brand-light:#1f3860;
+  --paper:#172538c9; --paper-solid:#19263b; --page:#0a101e; --soft:#4a8de922;
+  --line:#e5f1ff20; --line-strong:#d4e5ff45;--soft-ink:#eaf2ff0f;
+  --glass-bg:#18263bd4; --glass-bg-strong:#19263bf5; --glass-bg-subtle:#21334eaa;
+  --glass-border:1px solid #c2dcff2b; --glass-outline:1px solid #bfd7ff19;
+  --glass-shadow:inset 0 1px 1px #ffffff29,0 8px 32px #030b2229;
+  --glass-shadow-hover:0 10px 28px #040b2438,inset 0 1px 1px #ffffff40;
+  --sky:radial-gradient(ellipse at 12% 13%,#155bc44f,transparent 60%),radial-gradient(ellipse at 94% 80%,#41389b48,transparent 60%);
+  --el-color-primary:#5895ff;--el-bg-color:#152237;--el-bg-color-overlay:#19263b;
+  --el-fill-color-blank:#172337;--el-text-color-primary:var(--ink);--el-text-color-regular:var(--text);
+  --el-text-color-secondary:var(--muted);--el-border-color:var(--line-strong);--el-border-color-light:var(--line);
+  --el-fill-color-light:#263853;--el-color-primary-light-9:#203b68;--el-color-primary-light-7:#31517f;
+}
+html body{min-width:0;background:var(--sky),var(--page);background-attachment:fixed}
+.boom-frame .route-view {min-width:0;max-width:100%;padding:4px 0;color:var(--ink)}
+html body :is(.surface,.admin-sidebar,.admin-heading,.auth-panel,.el-dialog,.el-drawer,.admin-app .el-card){
+  background:var(--glass-bg);border:var(--glass-border);border-radius:23px;
+  box-shadow:var(--glass-shadow);backdrop-filter:var(--glass-blur)
+}
+html body :is(.el-dialog,.el-drawer){background:var(--glass-bg-strong)!important;border:var(--glass-border)!important}
+html body .el-dialog .el-dialog__title{color:var(--ink)!important}
+html body .admin-app{padding:16px;gap:22px;background:transparent}
+html body .admin-sidebar{top:16px;height:calc(100vh - 32px);overflow:auto}
+html body .admin-main{min-width:0;padding:0}
+html body .admin-heading{padding:16px 22px;margin-bottom:20px}
+html body .auth-page{background:transparent}
+html body .auth-page>header,html body .admin-sidebar a.active{border-radius:28px;background:var(--glass-bg);border:var(--glass-border);box-shadow:var(--glass-shadow);padding:12px 22px;color:var(--ink)}
+html body .auth-art{background:linear-gradient(0deg,#061331aa,#07112320),url('/editorial/travel.jpg') center/cover;border-radius:23px}
+.auth-art>*{visibility:hidden}
+html body .auth-intro h1{font-size:clamp(38px,4vw,62px)}
+html body :is(.auth-page,.admin-app,.route-view) .eyebrow{display:none}
+html body :is(.button-primary,.el-button--primary,.auth-page button[type=submit]){background:#266dea;border-color:#4d8fff;color:white;border-radius:20px}
+html body :is(.button-secondary,.el-input__wrapper,.el-select__wrapper){border-radius:14px}
+html body :is(.profile-page,.search-page,.workspace-page,.settings-page,.reading-page,.document-page,.leaderboard-page,.ask-workspace){min-width:0;max-width:100%}
+html body .route-view .leaderboard-hero{padding:24px 28px}
+html body .leaderboard-hero h1{font-size:30px;letter-spacing:0}
+html body .hero-symbol{display:none}
+html body .leaderboard-page .dimension-tabs{flex-wrap:wrap}
+html body .route-view .reading-page{margin-inline:auto}
+html body .route-view .reading-layout{grid-template-columns:minmax(0,1fr) 222px}
+html body .reading-article .reading-cover{width:100%;max-height:400px;object-fit:cover;border-radius:18px}
+html body .reading-page .rich-article{color:var(--text)}
+html body .reading-article h1{font-size:clamp(24px,2.1vw,36px)}
+html body .reading-article .rich-article :is(h2,h3){color:var(--ink)}
+html.boom-dark body :is(.reading-article,.reading-ai,.profile-page,.document-page,.ask-workspace,.search-page,.leaderboard-page,.workspace-page,.auth-page,.admin-app) :is(input,textarea){color:var(--ink)}
+html.boom-dark :is(.el-table,.el-pagination,.el-card){--el-table-bg-color:transparent;--el-table-tr-bg-color:transparent;--el-table-header-bg-color:#142337;--el-table-row-hover-bg-color:#1e314c;--el-table-text-color:var(--text)}
+html body .boom-frame .account-trigger {display:flex;min-width:30px;padding:0}
+html body .boom-frame :is(.article-toolbar,.search-toolbar,.heading-actions,.page-heading){flex-wrap:wrap}
+html body .boom-frame .reading-page .partner-switch{background:var(--soft);color:var(--brand)}
+html body .boom-frame .boom-home a{color:var(--ink)}
+html body .boom-frame .boom-home a:hover{color:var(--accent)}
+html body .boom-frame .boom-home .feature .story{color:white}
+html body .boom-frame .boom-home .radio{margin-top:0}
+html body .boom-frame .route-view :is(.ask-sidebar,.ask-main,.document-page,.reading-article){min-width:0}
+html body .boom-frame :is(.heading h1,.caption strong,.copy strong){letter-spacing:0}
+html body .boom-frame :is(.tools,.apps,.radio,.heading,.prefs,.channels){line-height:1.5}
+@media(max-width:1150px){html body .route-view .reading-layout{display:block}html body .reading-aside{margin-top:18px;position:static}}
+@media(max-width:780px){
+ html body .admin-app{display:block;padding:12px}
+ html body .admin-sidebar{display:flex;position:static;flex-direction:row;flex-wrap:wrap;gap:6px;width:auto;height:auto;padding:10px;margin-bottom:12px}
+ html body .admin-sidebar a{padding:8px!important}
+ html body .admin-sidebar .section-label{display:none}
+ html body .auth-page>main{display:block;margin:22px auto}
+ html body .auth-page .auth-intro{display:none}
+ html body .auth-page{padding:16px}
+ html body .auth-page .auth-panel{padding:22px}
+ html body .route-view :is(.leaderboard-hero,.reading-article,.surface){padding:16px}
+ html body .route-view .ask-workspace{display:block;padding:0}
+ html body .route-view .ask-sidebar{border-radius:20px;padding:16px}
+ html body .route-view .ask-sidebar h2{display:none}
+ html body .route-view :is(.search-layout,.profile-layout,.document-layout){display:block}
+ html body .route-view .reading-aside{display:grid;grid-template-columns:1fr}
+ html body .route-view .ranking-table{overflow:auto}
+ .route-view :is(.page-heading h1,.profile-page-heading h1){font-size:26px}
+}
+
+/* Legacy component styles used explicit white backgrounds. Match the active palette. */
+html body .auth-page>main{gap:28px;align-items:stretch;grid-template-columns:minmax(0,1.25fr) minmax(380px,1fr);margin:clamp(32px,9vh,100px) auto 40px}
+html body .auth-page .auth-intro{
+ min-height:460px;padding:38px;display:flex;flex-direction:column;justify-content:end;color:white;
+ background:linear-gradient(0deg,#071120de,transparent 70%),url('/editorial/travel.jpg') center/cover;
+ box-shadow:var(--glass-shadow);border-radius:26px
+}
+html body .auth-page .auth-intro h1{font-size:clamp(26px,2.65vw,44px);color:white;letter-spacing:0;margin:13px 0 0}
+html body .auth-page .auth-intro>span{align-self:flex-start;background:#162b5077;border:1px solid #fff4;padding:6px 16px;border-radius:24px;backdrop-filter:blur(16px)}
+html body .auth-page .auth-panel{display:flex;flex-direction:column;justify-content:center}
+html body .boom-frame .route-view .leaderboard-hero .hero-symbol{display:none}
+html body .boom-frame .route-view .leaderboard-hero{min-height:auto;margin-top:0}
+html body .leaderboard-page .hero-copy h1{font-size:30px;line-height:1.4;letter-spacing:0;margin:0 0 8px}
+html body .leaderboard-page .hero-links{margin-top:12px;gap:14px;flex-wrap:wrap}
+html body .leaderboard-page .leaderboard-toolbar{gap:10px;flex-wrap:wrap}
+html body .leaderboard-page .dimension-tabs button.active{color:white;background:#266dea}
+html body .leaderboard-page .ranking-row,html body .leaderboard-page .ranking-head{grid-template-columns:62px minmax(0,1fr) 120px 120px;gap:14px}
+html.boom-dark body :is(.button-secondary,.ask-composer,.question-suggestions button,.listen-bar,.model-search,.ranking-head,.search-input-row,.avatar-studio,.upload-tile-art,.settings-savebar,.el-input__wrapper,.el-textarea__inner,.el-select__wrapper,.digest-section,.source-dossier,.toolbar-btn.ghost,.el-table,.el-table tr,.el-table__cell,.state-pill,.el-card,.bilingual-box,.el-input-group__append,.el-pagination button,.el-pager li,.admin-role,.reading-bottom,.source-card,.document-page .intro){
+ background:var(--paper-solid);color:var(--text);border-color:var(--line)
+}
+html.boom-dark body :is(.el-table td.el-table-fixed-column--right,.el-table th.el-table-fixed-column--right){background:var(--paper-solid)}
+html.boom-dark body :is(.state-pill.active,.state-pill.is-active,.settings-nav button.active,.dimension-tabs button.active,.el-pager li.is-active){background:#245ac3;color:#fff}
+html.boom-dark body :is(.leaderboard-page .hero-links a,.score-number,.source-dossier dd,.section-index,.source-link,.el-button--primary.is-link,.board-footnote a,.text-action,.channel-chip,.freshness.available,.model-search svg){color:var(--accent,#90beff)}
+html.boom-dark body :is(.reading-page,.search-page,.settings-panel,.ask-main,.admin-app,.workspace-page,.games-page,.profile-page) :is(.button-secondary,.el-input__inner,.el-textarea__inner,.el-select__selected-item,.question-suggestions button,.text-action,.el-table,.el-form-item__label){color:var(--text)}
+html.boom-dark body .workspace-page .w-e-text-container,html.boom-dark body .workspace-page .w-e-toolbar{color:#151d2a}
+html.boom-dark body .button-primary{color:white}
+html.boom-dark body .button-secondary:hover{background:var(--soft)}
+html.boom-dark body .el-table__body-wrapper :is(.row-title-link,.row-title-draft,.views-num,.time-cell){color:var(--text)}
+html.boom-dark .el-table :is(.el-table__cell,.el-table__body tr:hover td){background-color:var(--paper-solid)}
+html body .boom-frame .route-view .search-filters{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+html body .route-view .settings-layout{min-width:0}
+html body .route-view .ask-sidebar h2{font-size:26px;letter-spacing:0}
+html body .route-view :is(.ask-heading,.page-heading) h1{font-size:clamp(23px,2.2vw,32px);letter-spacing:0}
+@media(max-width:1120px){
+ html body .route-view .settings-layout{display:block}
+ html body .route-view .identity-card{position:relative;top:auto;width:100%;margin-bottom:16px}
+ html body .route-view .identity-summary{padding:0 12px 8px}
+ html body .route-view .identity-cover{height:65px}
+ html body .route-view .settings-nav{display:flex;justify-content:center;flex-wrap:wrap}
+ html body .route-view .settings-nav button{width:auto}
+ html body .route-view .settings-panel{width:100%}
+}
+@media(max-width:780px){
+ html body .auth-page .auth-intro{display:none}
+ html body .route-view .leaderboard-page{padding:0;margin:0}
+ html body .route-view .leaderboard-page .top-three{display:none}
+ html body .route-view .leaderboard-page .board-dates{flex-wrap:wrap;white-space:normal}
+ html body .route-view .leaderboard-page .ranking-table{padding:0}
+ html body .route-view .leaderboard-page :is(.ranking-head,.ranking-row){grid-template-columns:35px minmax(0,1fr) 82px;gap:6px;padding:10px 8px}
+ html body .route-view .leaderboard-page .ranking-head span:nth-child(3),html body .route-view .ranking-row .license-pill{display:none}
+ html body .route-view .leaderboard-page :is(.rank-number,.score-number){font-size:14px}
+ html body .route-view .leaderboard-page .dimension-tabs button{padding:7px 9px}
+ html body .route-view .model-search{width:100%}
+ html body .route-view .hero-links a{font-size:12px}
+ html body .route-view .search-filters>.el-select{width:100%}
+ html body .route-view .search-filters>span{display:none}
+ html body .route-view .search-input-row{padding:4px}
+ html body .route-view .search-input-row input{min-width:0}
+ html body .route-view .search-input-row button{white-space:nowrap}
+ html body .route-view .settings-layout :is(.profile-field-grid,.avatar-studio){display:block}
+ html body .route-view .avatar-preset-list{display:flex;flex-wrap:wrap}
+ html body .route-view .avatar-choices{padding:12px 0}
+ html body .route-view .settings-savebar{flex-wrap:wrap;gap:12px}
+ html body .route-view .ask-main{padding:14px}
+ html body .route-view .ask-sidebar .search-boundary{display:none}
+ html body .route-view .ask-sidebar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+ html body .route-view .ask-sidebar>*{margin:0}
+ html body .route-view .ask-main .listen-bar{flex-wrap:wrap}
+ html body .route-view .ask-main .ask-composer{padding:12px}
+ html body .route-view .reading-page .reading-bottom{flex-wrap:wrap}
+ html body .el-dialog{max-width:96vw}
+}
+
+html.boom-dark body :is(.partner-fab,.reading-partner){--bg:#15263c;--fg:#edf4ff;--soft:#253d5e;--accent:#a7cbff}
+html:not(.boom-dark) body :is(.partner-fab,.reading-partner){--bg:#fff;--fg:#162c4a;--soft:#eef5ff;--accent:#174fae}
+html body .reading-partner{box-shadow:var(--glass-shadow);border:var(--glass-border)}
+@media(min-width:921px){
+ html body:has(.reading-partner[open]) .route-view .reading-page{margin-inline:0 auto;width:calc(100% - min(36vw,420px) - 20px)}
+ html body:has(.reading-partner[open]) .route-view .reading-layout{display:block}
+ html body:has(.reading-partner[open]) .route-view .reading-aside{display:none}
+}
+@media(max-width:740px){.el-table .el-table__cell.el-table-fixed-column--right{position:static!important}}
