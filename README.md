@@ -1,105 +1,164 @@
-# BOOM · 大事件前端
+# BOOM · 综合兴趣社区智能检索、个性化推荐与 AI 共读平台（前端）
 
-面向 PC Web 的 AI／科技内容社区，基于 Vue 3、Vite、Pinia、Vue Router、Element Plus 与 WangEditor。配套后端：[Wkey999/big-event](https://github.com/Wkey999/big-event)。
+BOOM 毕业设计项目的 PC Web 前端工程，基于 **Vue 3 + Vite + Pinia + Vue Router + Element Plus + Lucide** 构建，提供日夜双主题统一的阅读发现流、站内 AI 伙伴流式共读、四策略检索与全站 AI 问答、社区周报、透明兴趣画像与管理端实验中心。
 
-## 当前初版
+- 配套后端仓库：[Wkey999/big-event](https://github.com/Wkey999/big-event)（默认分支 `master`）
+- 本仓默认分支：`main`
+- 目标终端：PC Web 桌面端（日夜双主题、可折叠侧栏；移动端适配不在当前范围）
 
-- 社区首页：顶部导航、频道侧栏、推荐／最新信息流、瀑布流卡片、AI 提问入口。数据来自后端，不在页面写入模拟文章。
-- 阅读页：真实作者、富文本清洗、点赞／收藏与取消、阅读时长和来源上报。
-- 搜索：关键词、频道、发布时间、排序与分页；筛选条件保存在 URL，可刷新或返回。
-- AI 搜索：点击入口弹出搜索方式选择框，支持平台限额体验和个人 API（DeepSeek／OpenAI／硅基流动）。平台启用后每账号每天 3 次、全站每天 100 次；配额以服务端为准。个人密钥仅放在当前标签页内存，刷新或退出登录后清除，不自动回退使用平台密钥。Agent 检索已发布文章并显示真实工具引用；每次独立检索，保存配置或预填问题均不自动调用模型。
-- 我的创作：仅自己的文章，草稿／已发布筛选；独立编辑接口预填完整正文，不增加阅读量；新建默认草稿。
-- 管理后台：独立布局，文章管理和频道管理使用 /admin 接口。前端角色守卫和后端权限校验同时生效。
-- 资讯采集：`/admin/feeds` 显示阮一峰／GitHub 两个订阅源的最近采集结果，支持手动采集、来源与状态筛选、分页、忽略和选择频道审核发布。来源卡片显示原作者、原文时间、收录时间及原文入口，不转载正文与配图。
-- 登录、注册、资料设置和 404 页面统一社区视觉。个人资料采用身份预览与编辑区布局，头像区固定四个入口：DeepSeek、GPT、查看更多、上传图片。头像库收录 9 张新预设（DeepSeek、GPT、Kimi、Claude、Gemini、千问、GLM、Grok、MiMo），原两张已从选项中撤下；选择后先预览，保存才生效，支持撤销和恢复默认头像。账号安全独立切换。
-- 退出登录会先请求后端撤销当前 JWT，成功后清除本地会话。后端 Redis 撤销功能默认关闭；启用方法和实际验证边界见后端仓库 `docs/Redis会话退出.md`。
-- 小游戏频道：/games，点击后按需加载同源合成游戏，支持暂停、继续、退出，以及游戏内返回；离开频道即卸载 iframe。
+---
 
-当前需要登录后浏览。主界面最小宽度 1100px，暂不设计移动端。评论、向量检索、流式回答和多轮会话不在本次前端初版范围。
+## 目录
 
-## 本地运行
+- [页面功能全景](#页面功能全景)
+- [前端技术栈](#前端技术栈)
+- [核心工程亮点](#核心工程亮点)
+- [路由一览表](#路由一览表)
+- [项目目录结构](#项目目录结构)
+- [本地开发与测试验收](#本地开发与测试验收)
+- [部署与静态资源注意事项](#部署与静态资源注意事项)
 
-需要后端已运行于 localhost:8080，MySQL 已启动。前端不保存数据库密码或模型密钥。
+---
 
-```powershell
-# 终端一：后端，使用已有本地忽略配置
-Set-Location D:\workplace\big-event
-mvn.cmd spring-boot:run
+## 页面功能全景
 
-# 终端二：前端
-Set-Location D:\workplace\VUE_CODE\big-event-web
-npm.cmd run dev -- --host 127.0.0.1 --strictPort
+| 页面 / 入口 | 路由 | 核心功能与交互特性 |
+|---|---|---|
+| **首页发现流** | `/` | **236px 可折叠左侧栏** + 日夜双主题切换；发现 / 热门 / 关注 / 收藏 / 历史五模式切换与全站频道导航；**1+2 精选卡片区** + 语音简报与偏好工具条（`AiBriefingCard`）；推荐卡片克制展示单枚**可解释推荐信号轻标签**（`recommendationSignal`）与中文推荐理由；支持原地「少推荐此频道」即时反馈与撤销。 |
+| **文章阅读与站内伙伴共读** | `/read/:id` | DOMPurify 富文本安全渲染；右侧**非模态 AI 伙伴抽屉**（`ReadingPartner.vue`）接入 Spring AI SSE 逐字流式共读、多轮短历史、停止生成、快捷提问芯片（`总结核心要点` / `对比文中观点` / `这类少推荐`）与模式轻徽标（`AI 深度共读` vs `本地证据摘录（降级）`）；点击引用卡片在正文执行**跨节点 `<mark>` 段落级高亮定位**；伙伴展开时作者/点赞/收藏转为正文上方紧凑工具条，全程可见可点；支持评论互动与语音朗读。 |
+| **搜索社区** | `/search` | 支持关键词、频道、时间范围与完整**四策略切换**（`混合检索` / `BM25` / `向量语义` / `MySQL LIKE`，兼容 `最新发布` / `最受欢迎`）；内置**按账号隔离的本地搜索历史**（`searchHistory.js`，最多 12 条去重胶囊，支持一键回填、单删与清空）；URL 同步筛选条件，结果栏明示当前执行策略、命中字段与服务端耗时。 |
+| **全站 AI 检索** | `/ask` | 面向全站已发布内容的流式 AI 问答与真实引用卡片；支持平台限额免费体验与个人自带 API Key（仅存当前标签页内存，不落盘、不回退平台密钥）；内置**按账号隔离的会话本地持久化**（`askSession.js`，最多 10 轮 / 48 KB 自动裁剪 / 15 分钟上下文 TTL）及「开启新对话」。 |
+| **社区周报** | `/digest` | 展示每日机器人定时采集生成的「每日精选」与「每周周报」归档；纯安全结构化 Markdown 渲染（零 `v-html`）；支持 **`useVoice` 语音朗读联动**、**分频道胶囊筛选**与**一键导出结构化 `.md` 文件**；管理员登录可见「立即生成今日日报 / 本周周报」一键触发按钮。 |
+| **个人中心** | `/profile` | 默认展示**「兴趣与足迹」工作台**：包含动态兴趣频道权重进度条、一键重算同步推荐、「已减少推荐的频道」长期增删管理（与首页推荐缓存实时同步），以及已浏览 / 点赞 / 收藏 / 评论 / 关注 5 项 KPI 与近期浏览/点赞收藏足迹；另提供个人资料编辑（9 款预设头像 + 自定义上传）与账号安全。 |
+| **创作工作台** | `/creator` | 创作者个人文章管理（草稿 / 已发布筛选）；写作弹窗按需异步加载 WangEditor 富文本编辑器；独立编辑接口预填完整正文，不误增阅读量。 |
+| **AI 模型评测榜** | `/leaderboard` | 展示对话、编程建站、搜索、视觉、Agent 五个维度的公开评测快照、排名变化与来源外链；无有效快照时展示空态，不填充虚构分数。 |
+| **管理端实验中心与后台** | `/admin/lab`<br>`/admin/feeds`<br>`/admin/articles`<br>`/admin/categories`<br>`/admin/settings` | 独立 `AdminLayout` 与路由/接口双重管理员守卫（`role=1`）：<br>· **`/admin/lab` 三 Tab 工作台**：① 检索日志统计（7/30/90 天窗口、策略分布、日趋势、热门词与零结果词 Top 10）；② 四策略实时检索对照（2×2 Top 5 命中字段与摘录）；③ P4 千篇与 MIND-small 冻结实验总览 + 现场三路推荐对照；<br>· **`/admin/feeds`**：白名单自动发布与人工审核采编管理；<br>· 另含全站内容管理、频道启停管理和系统功能开关。 |
+| **文档助手与休闲小游戏** | `/documents`<br>`/games` | `/documents` 依据后端功能开关动态开放，对接本地长文档解析与多策略检索；`/games` 按需加载同源游戏 iframe，支持暂停/继续/退出，离开频道自动销毁不占首页主包。 |
+
+---
+
+## 前端技术栈
+
+| 类别 | 技术选型 | 版本 |
+|---|---|---|
+| 核心框架 | Vue 3 · Vite · Pinia · Vue Router | Vue `3.5.40` · Vite `8.1.5` · Pinia `4.0.2` · Vue Router `5.2.0` |
+| UI 与图标 | Element Plus（按需自动引入）· `@lucide/vue` | Element Plus `2.14.5` · Lucide `1.94.0` |
+| 富文本与安全 | WangEditor · DOMPurify | `@wangeditor/editor` `5.1.23` · `dompurify` `3.4.16` |
+| 请求与构建 | Axios · `unplugin-auto-import` · `unplugin-vue-components` | Axios `1.20.0` |
+| 自动化测试 | Node 内置测试运行器 (`node --test`) + 构建分包守卫脚本 | Node `^22.18.0 \|\| >=24.12.0` |
+
+---
+
+## 核心工程亮点
+
+1. **单一语义主题令牌表（`src/styles/desktop-theme.css`）**
+   - 统一维护浅色（Editorial Paper）与暗色（`:root.boom-dark` Deep Midnight Slate）全站表面层级、文字对比度、主按钮变量（`--btn-primary`）与 Element Plus 覆盖变量，收口重复暗色定义，保障日夜双主题全页面视觉一致。
+2. **路由与重型模块懒加载分包守卫（91 chunks，最大 224.86 kB）**
+   - 全路由动态 `import()`；Element Plus 通过 `unplugin-vue-components` 按需引入；WangEditor 经 `defineAsyncComponent` 延迟至写作弹窗打开加载，并由 `build/editor-entry.js` 基于上游 MIT source map 拆分单体包。
+   - 构建门禁 `npm run check:build`（`scripts/check-build.mjs`）强制校验所有 JS 分包 `< 500 kB` 且首页/创作列表不提前拉取编辑器与游戏资源（实测 **91 个 JS chunks，最大 224.86 kB**）。
+3. **本地 98 张 Chinese-CLIP 语义封面去重匹配（`src/utils/covers.js`）**
+   - `public/editorial/` 内置 **98 张** 本地编辑配图，离线由 Chinese-CLIP ViT-B/16（int8）预计算图文候选排序与近重复相似度矩阵写入 `src/data/coverIndex.json`（覆盖 1,015 篇索引与 481 对近重复关系）。
+   - 运行时纯前端零模型推理即可完成主题匹配、流内去重与邻近防重，并带有关键词规则兜底；绝不覆盖作者原图。
+4. **跨节点原文引用高亮（`src/utils/citation.js`）**
+   - 基于 `document.createTreeWalker` 与 UTF-16 文本节点偏移映射，在 DOMPurify 净化后的文本节点上精准计算唯一匹配区间并包裹 `<mark>`，支持跨内联标签高亮且永不重新解析 HTML。
+5. **语音交互与朗读队列（`src/composables/useVoice.js`）**
+   - 结合 `AudioWorklet`（16 kHz 单声道 PCM 采集 -> `POST /article/voice/transcribe`）与浏览器 `SpeechSynthesis` 顺序朗读队列（`speechQueue`），复用于首页语音简报、站内伙伴问答及社区周报整期朗读。
+
+---
+
+## 路由一览表
+
+| 路径 | 视图组件 | 布局 / 访问守卫 | 说明 |
+|---|---|---|---|
+| `/login` | `LoginView.vue` | 独立页（已登录自动跳 `/`） | 账号登录 |
+| `/register` | `RegisterView.vue` | 独立页 | 新用户注册 |
+| `/` | `HomeView.vue` | `CommunityLayout` · 需登录 | 首页发现流（`mode=recommend\|popular\|following\|saved\|history`） |
+| `/search` | `SearchView.vue` | `CommunityLayout` · 需登录 | 社区检索（四策略 + 搜索历史） |
+| `/ask` | `AskView.vue` | `CommunityLayout` · 需登录 | 全站 AI 检索（会话持久化） |
+| `/digest` | `DigestView.vue` | `CommunityLayout` · 需登录 | 社区日报 / 周报（朗读 + 筛选 + 导出） |
+| `/read/:id` | `ArticleReadView.vue` | `CommunityLayout` · 需登录 | 文章阅读详情与站内 AI 伙伴 SSE 共读 |
+| `/creator` | `article/ArticleManageView.vue` | `CommunityLayout` · 需登录 | 创作者个人文章管理与富文本写作 |
+| `/profile` | `profile/ProfileView.vue` | `CommunityLayout` · 需登录 | 个人中心（透明画像 + 少推荐管理 + 足迹 + 资料安全） |
+| `/leaderboard` | `LeaderboardView.vue` | `CommunityLayout` · 需登录 | AI 模型评测榜 |
+| `/documents` | `DocumentAssistantView.vue` | `CommunityLayout` · 需登录 + 后端功能开关 | 本地长文档解析与 RAG 助手 |
+| `/games` | `GamesView.vue` | `CommunityLayout` · 需登录 | 小游戏频道（按需加载同源 iframe） |
+| `/admin/articles` | `article/ArticleManageView.vue` | `AdminLayout` · 需管理员 (`role=1`) | 全站文章内容管理 |
+| `/admin/categories` | `category/CategoryManageView.vue` | `AdminLayout` · 需管理员 (`role=1`) | 全站频道管理 |
+| `/admin/feeds` | `FeedManageView.vue` | `AdminLayout` · 需管理员 (`role=1`) | 资讯采编、白名单与人工审核 |
+| `/admin/lab` | `admin/LabView.vue` | `AdminLayout` · 需管理员 (`role=1`) | 实验中心与检索日志分析（三 Tab） |
+| `/admin/settings` | `admin/SettingsView.vue` | `AdminLayout` · 需管理员 (`role=1`) | 系统功能开关 |
+| `/:pathMatch(.*)*` | `NotFoundView.vue` | 独立页 | 404 兜底页（`/article`、`/category` 自动重定向） |
+
+---
+
+## 项目目录结构
+
+```text
+big-event-web/
+├── public/
+│   ├── editorial/              # 98 张本地语义封面图库
+│   ├── avatars/                # 预设头像资源
+│   ├── games/orbipom/          # 同源小游戏静态资源（构建原样复制，不进主包）
+│   └── boom-mic.js             # AudioWorklet 16kHz 麦克风采集处理器
+├── build/
+│   └── editor-entry.js         # WangEditor 5.1.23 模块化拆包入口脚本
+├── scripts/
+│   ├── check-build.mjs         # 生产构建体积与懒加载门禁脚本
+│   └── *.test.mjs              # 37 项 Node 单元测试（流式问答、伙伴 SSE、引用高亮、封面、语音、P6 润色等）
+├── src/
+│   ├── api/                    # 后端 REST / SSE 接口封装（article / partner / digest / lab / profile / feed 等）
+│   ├── components/             # ReadingPartner、AiBriefingCard、AiSettingsDialog、InterestOverview 等
+│   ├── composables/            # useFeed、useVoice、useCovers、useGlass
+│   ├── data/
+│   │   └── coverIndex.json     # Chinese-CLIP 离线预计算语义配图索引
+│   ├── router/index.js         # 路由表与登录 / 管理员 / 功能开关守卫
+│   ├── stores/                 # Pinia 状态（user / features）
+│   ├── styles/
+│   │   └── desktop-theme.css   # 日夜双主题唯一语义令牌源
+│   ├── utils/                  # covers.js、citation.js、digestTools.js、searchHistory.js、askSession.js、recommendationSignal.js 等
+│   └── views/                  # 社区页面与管理端视图（layout / admin / article / category / profile）
+├── vite.config.js              # Vite 构建、分包与 /api 代理配置
+└── package.json
 ```
 
-浏览器访问 http://127.0.0.1:5173 。Vite 将 /api 代理到后端，移除该前缀。已有 node_modules 时不需要重新安装依赖。
+---
 
-## 关键入口
+## 本地开发与测试验收
 
-| 地址 | 用途 |
-| --- | --- |
-| / | 内容发现 |
-| /search?keyword=RAG | 普通检索 |
-| /ask?q=RAG | AI 搜索，预填问题后手动发送 |
-| /games | 小游戏频道 |
-| /read/:id | 阅读详情 |
-| /creator | 我的创作 |
-| /creator?compose=1 | 打开写作表单 |
-| /profile | 个人设置 |
-| /admin/articles | 管理员内容管理 |
-| /admin/categories | 管理员频道管理 |
-| /admin/feeds | 管理员订阅采集与审核 |
+### 1. 安装依赖与启动开发服务器
 
-主题入口是 src/styles/community.css，社区和后台布局分别在 src/views/layout/CommunityLayout.vue 与 AdminLayout.vue。旧 LayoutView.vue、theme.css 保留在仓库中供历史比对，当前入口不再引用。信息流加载与曝光逻辑位于 src/composables/useFeed.js。
+确保配套后端 [Wkey999/big-event](https://github.com/Wkey999/big-event) 已运行（标准开发模式默认监听 `http://127.0.0.1:8080`；隔离桌面模式运行于 `18086`）：
 
-## 验证
+```powershell
+# 安装依赖（已有 node_modules 可跳过）
+npm install
 
-2026-10-19 AI 配置和免费额度：前端构建通过；后端真实 MySQL 5.7 并发限额、密钥隔离及回归测试通过。浏览器验证弹窗、保存虚构密钥、切换服务商清空字段、刷新清除配置。平台试用默认关闭，需要后端迁移 `009_ai_trial_quota.sql` 并配置独立试用密钥；不复用管理员 RSS 翻译密钥。尚未使用真实服务商密钥测试新增个人配置接口。
+# 启动本地开发服务（默认 http://127.0.0.1:5173，/api 自动代理至后端 8080）
+npm run dev
 
-2026-10-19 资讯采集功能：前端构建通过；配套后端 63 项测试通过；本机迁移 `006_content_feeds.sql` 后实际采集 11 条，两路各发布一条真实链接卡片，其余 9 条待审。浏览器验证采集审核页、频道选择、发布及读者原文入口；接口验证重复采集无新增、重复发布无副本、待审条目不进入检索。GitHub 为规则筛选，仍需管理员审阅。后端默认每 30 分钟自动收录到待审列表，需要服务运行；不会自动公开发布。
+# 如需指向其他本地后端端口（如隔离演示后端 18086），可通过环境变量覆盖代理目标：
+$env:API_PROXY_TARGET = "http://127.0.0.1:18086"
+npm run dev -- --host 127.0.0.1 --port 15179 --strictPort
+```
 
-新旧数据库均需执行后端 `sql/migration/006_content_feeds.sql`。本地前端代理默认连接 8080，设置 `API_PROXY_TARGET` 可指定其他测试后端地址。
+### 2. 自动化测试与生产构建门禁
 
-2026-10-17 在本机 MySQL 5.7.26 上完成：
+```powershell
+# 运行全量前端单元测试（37/37 通过）
+node --test scripts/*.test.mjs
 
-- npm.cmd run build 通过；仍有 Element Plus／编辑器相关的较大分包提示，暂未进行专项体积优化。
-- 配套后端 mvn.cmd -o test：52 项测试通过，0 失败、0 错误。
-- 浏览器实测：登录、首页、文章阅读、点赞和取消、收藏和取消、关键词检索、真实 AI 回答和引用、新建草稿、重新编辑、发布。
-- 接口实测：草稿不进入公开列表、其他账号不能编辑、普通账号管理接口返回 403、发布后出现在本人列表与信息流。
-- 验收新建内容已软删除；已有文章内容未改写。浏览、检索和问答会按正常业务产生行为日志。
-- 一次真实 AI 检索耗时约 4.7 秒，返回 2 篇引用；这是一条联调样本，不作为平均性能指标。
+# 生产构建（输出至 dist/）
+npm run build
 
-尚未完整验证文章／频道管理的管理员写操作和 OSS 文件上传，本轮未修改上传实现。数据库升级、线上部署和论文评测另行安排。
+# 构建产物分包与懒加载守卫检查（校验 91 chunks 均 < 500 kB，编辑器与游戏不进入首页主包）
+npm run check:build
+```
 
-## 小游戏静态资源
+---
 
-已接入用户提供的 orbipom-embed.zip（约 29 MB 解压资源），位于 public/games/orbipom/。Vite 构建时原样复制到 dist/games/orbipom/，游戏不进入社区首页 JavaScript 包。源码继续在独立的“网页游戏复刻/orbipom-merge”项目中维护。
+## 部署与静态资源注意事项
 
-iframe 地址为 /games/orbipom/play/game.html?lang=zh-cn，高度 720px、宽度 100%。不注册 Service Worker，不接入社区账号、排行榜或成绩数据库。对局为内存状态，刷新、退出或离开频道后重置。
-
-postMessage 仅接受与当前站点同源、且来源窗口为当前游戏 iframe 的消息。游戏自身发出 orbipom:close 后，宿主页销毁 iframe 并回到开始界面。宿主页的暂停／继续使用游戏包已有的桥接协议。
-
-正式部署时，应让 /games/orbipom/ 走静态文件服务；不存在的文件返回 404，不能回退成社区 index.html。保留 JS、CSS、音频、字体的正确 MIME 类型。资源来源与权利说明见 public/games/orbipom/NOTICE.md。
-
-本机实测：进入频道前无 iframe；点击开始后加载游戏并完成引导、投放；暂停／继续按钮可响应；游戏内返回后 iframe 数量归零。未重新覆盖游戏本体所有技能、结算和输入设备的测试。
-
-## GitHub 中文标题
-
-2026-10-19：资讯采集列表优先展示中文译名并保留英文原题。支持补译待审标题、在审核弹窗修改中文标题后发布；取消不保存或发布。新采集 GitHub 条目自动尝试翻译，失败保留原题并可重试，阮一峰中文标题保持原样。需按顺序执行后端迁移 006 和 007。现有 8 条 GitHub 待审记录已补译，仍待用户审核；本次前端构建及后端 72 项测试通过。
-
-## 多频道来源
-
-2026-10-19：AI热点改名为 AI/技术热点，保留原频道 ID。资讯采集现支持六个来源：阮一峰、GitHub、BBC Sport、Esports Insider、IT之家、少数派。体育电竞英文标题可补译，审核弹窗预选推荐频道且允许修改；新内容仍需人工审核发布。配套后端迁移按 006、007、008 执行。当前每来源每次新增最多 5 条、每日 10 条，全站每日 60 条。后端 77 项测试及前端构建通过，四个新增来源已实际采集成功。
-
-## 2026-10-19 验收修复与分包
-
-Element Plus 改为按需引入；中文语言由 App.vue 的 ConfigProvider 提供。消息与确认框样式显式保留。创作路由依然使用 Vue Router 动态 import，富文本组件再通过 defineAsyncComponent 延迟到弹窗打开。
-
-wangEditor 5.1.23 的发布版 ESM 是含依赖的单体文件。build/editor-entry.js 从该包随附、MIT 授权的 source map 恢复原始 TS 入口到 node_modules/.cache/big-event-editor，交给 Vite 编译和按模块分包；保留 LICENSE，不修改上游包或 dist。版本固定为 5.1.23；升级时必须审查源文件数量、路径和类型导出，适配不符会明确终止构建。无需手工准备缓存，npm ci 后 Vite 会自动生成。
-
-运行 npm run build 后再运行 npm run check:build，检查所有 JS 分包 <500 kB，首页与创作列表不提前加载编辑器/游戏。2026-10-19 最终最大 JS 约 223.26 kB，无大包警告。生产预览已验证写作输入、取消重开、中文分页、网络试用额度、采集跳过状态和头像入口；npm audit 为 0 漏洞。游戏资源在进入频道后仍不下载，点击开始才请求。完整验收见后端 docs/备忘录/16-验收发现与修复工单.md。
-
-## 官方白名单与游戏频道（2026-10-22）
-
-采集管理页现区分“白名单 · 自动发布”和“人工审核”，展示指定官方仓库、自动发布与待处理数量，已发布条目标注自动发布。GitHub 官方博客、DeepSeek/千问指定仓库为默认白名单，中文补译或频道异常的条目留待处理。其他媒体和旧待审条目保持人工审核。
-
-频道“电竞”已扩为“游戏/电竞”，沿用原频道 ID；首页无需硬编码替换。手动采集超时上限为 180 秒，覆盖逐仓库读取。对应后端需迁移 011、012，详细规则见后端 docs/备忘录/17-官方来源白名单与游戏频道.md。生产构建、分包检查及管理员实站操作通过；千问新卡片已自动进入首页并可打开原文。
+1. **反向代理与 History 路由**：生产环境由 Nginx 托管 `dist/` 静态文件，将 `/api/` 反向代理至后端并剥离 `/api` 前缀；社区路由使用 Vue Router History 模式，刷新回退至 `index.html`，但缺失的静态资源路径应返回 `404`。
+2. **小游戏静态目录**：`/games/orbipom/` 应直接走静态文件服务，保留 JS / CSS / 音频 / 字体的正确 MIME 类型，不存在的文件返回 `404` 而非回退至 `index.html`；资源版权声明见 `public/games/orbipom/NOTICE.md`。
+3. **WangEditor 版本固定**：`build/editor-entry.js` 严格校验 `@wangeditor/editor` `5.1.23` 源文件结构，`npm ci` 后构建时自动恢复模块化入口至 `node_modules/.cache/big-event-editor`，无需手工初始化。
+4. **隐私与凭据安全**：前端不保存任何数据库密码或后端密钥；用户填写的个人模型 API Key 仅驻留当前页面内存，刷新或退出即清除。
