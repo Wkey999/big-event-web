@@ -10,3 +10,9 @@ export const deleteAdminArticle = (id) => request.delete(`/admin/article/${id}`)
 export const getDocumentAssistantSetting = () => request.get('/admin/settings/document-assistant')
 export const updateDocumentAssistantSetting = (enabled) =>
   request.put('/admin/settings/document-assistant', { enabled })
+
+// 实验中心与检索日志分析
+export const getAdminSearchStats = (days = 7) =>
+  request.get('/admin/stats/search', { params: { days } })
+export const getAdminLabBenchmarks = () =>
+  request.get('/admin/lab/benchmarks', { timeout: 15000 })

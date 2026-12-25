@@ -1,18 +1,33 @@
 <script setup>
 import { useCovers } from '@/composables/useCovers'
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { Clock, X } from '@lucide/vue'
 import { listCategories } from '@/api/category'
 import { searchArticles } from '@/api/article'
+import { channelsKey } from '@/composables/useGlass'
+import { useUserStore } from '@/stores/user'
 import { formatTime } from '@/utils/format'
+import {
+  clearSearchHistory,
+  loadSearchHistory,
+  recordSearchHistory,
+  removeSearchHistoryItem,
+  resolveAccountScope,
+} from '@/utils/searchHistory'
 import AppIcon from '@/components/AppIcon.vue'
 import ContentState from '@/components/ContentState.vue'
 
 const route = useRoute()
 const router = useRouter()
+const userStore = useUserStore()
 const PAGE_SIZE = 10
 const filters = reactive({ keyword: '', categoryId: undefined, timeRange: 'all', orderBy: 'hybrid' })
-const categories = ref([])
+const injectedChannels = inject(channelsKey, null)
+const fallbackCategories = ref([])
+const categories = computed(() =>
+  injectedChannels ? injectedChannels.channels.value : fallbackCategories.value,
+)
 const items = ref([])
 const total = ref(0)
 const page = ref(1)
@@ -23,10 +38,53 @@ const {cards, failedCovers} = useCovers(items, names, scope, resultPage)
 const loading = ref(false)
 const error = ref(false)
 const searched = ref(false)
-const strategies = { hybrid: '混合检索', bm25: '关键词相关度', vector: '语义检索', latest: '最新发布', popular: '最受欢迎' }
+const coreStrategies = [
+  { key: 'hybrid', label: '混合检索' },
+  { key: 'bm25', label: 'BM25' },
+  { key: 'vector', label: '向量语义' },
+  { key: 'like', label: 'MySQL LIKE' },
+]
+const strategies = {
+  hybrid: '混合检索',
+  bm25: 'BM25 关键词',
+  vector: '向量语义',
+  like: 'MySQL LIKE',
+  latest: '最新发布',
+  popular: '最受欢迎',
+}
 const searchNote = ref('')
 const activeKeyword = ref('')
+const executedStrategy = ref('')
+const elapsedMs = ref(null)
+const historyScope = computed(() => resolveAccountScope(userStore.userInfo, userStore.token))
+const searchHistory = ref([])
 let version = 0
+
+function syncHistory() {
+  searchHistory.value = loadSearchHistory(window.localStorage, historyScope.value)
+}
+
+function selectHistory(term) {
+  filters.keyword = term
+  submit(true)
+}
+
+function deleteHistory(term) {
+  searchHistory.value = removeSearchHistoryItem(window.localStorage, historyScope.value, term)
+}
+
+function clearAllHistory() {
+  searchHistory.value = clearSearchHistory(window.localStorage, historyScope.value)
+}
+
+function pickStrategy(strategyKey) {
+  filters.orderBy = strategyKey
+  if (filters.keyword.trim()) {
+    submit(true)
+  }
+}
+
+watch(historyScope, syncHistory, { immediate: true })
 
 function query() {
   const q = {
@@ -54,6 +112,8 @@ async function fetchResults() {
   searched.value = true
   loading.value = true
   error.value = false
+  searchHistory.value = recordSearchHistory(window.localStorage, historyScope.value, keyword)
+  const startedAt = performance.now()
   try {
     const requested = filters.orderBy
     const response = await searchArticles({
@@ -66,10 +126,19 @@ async function fetchResults() {
       pageSize: PAGE_SIZE,
     })
     if (current !== version) return
-    const { strategy, limited } = response.data
+    const { strategy, limited, elapsedMs: serverElapsed } = response.data
+    executedStrategy.value = strategy || requested
+    elapsedMs.value =
+      typeof serverElapsed === 'number' && Number.isFinite(serverElapsed)
+        ? serverElapsed
+        : Math.max(0, Math.round(performance.now() - startedAt))
     const notes = []
     if (strategy && strategy !== requested) {
-      notes.push(strategy === 'latest' ? '排序服务不可用，已切换到关键词匹配，按最新发布排序。' : '语义模型不可用，已使用关键词相关度排序。')
+      notes.push(
+        strategy === 'latest' || strategy === 'like'
+          ? '检索索引服务不可用，已平滑降级为 MySQL LIKE 匹配。'
+          : '语义模型不可用，已切换为 BM25 关键词排序。',
+      )
     }
     if (limited) notes.push('仅对筛选后最新的 300 篇内容排序，可缩小时间或频道范围。')
     searchNote.value = notes.join(' ')
@@ -125,13 +194,15 @@ watch(
   { immediate: true },
 )
 
-onMounted(() =>
-  listCategories()
-    .then((response) => {
-      categories.value = response.data
-    })
-    .catch(() => {}),
-)
+onMounted(() => {
+  if (!injectedChannels) {
+    listCategories()
+      .then((response) => {
+        fallbackCategories.value = response.data
+      })
+      .catch(() => {})
+  }
+})
 onBeforeUnmount(() => version++)
 </script>
 
@@ -168,8 +239,45 @@ onBeforeUnmount(() => version++)
           <AppIcon name="arrow" :size="16" />
         </button>
       </div>
+      <div v-if="searchHistory.length" class="history-strip" aria-label="最近搜索历史">
+        <span class="history-label">
+          <Clock :size="13" />
+          最近搜索
+        </span>
+        <div class="history-chips">
+          <span v-for="term in searchHistory" :key="term" class="history-chip">
+            <button type="button" class="history-term" @click="selectHistory(term)">
+              {{ term }}
+            </button>
+            <button
+              type="button"
+              class="history-remove"
+              :aria-label="`删除搜索历史 ${term}`"
+              @click.stop="deleteHistory(term)"
+            >
+              <X :size="12" />
+            </button>
+          </span>
+        </div>
+        <button type="button" class="history-clear" @click="clearAllHistory">清空历史</button>
+      </div>
+
       <div class="search-filters">
-        <span>筛选条件</span>
+        <div class="strategy-group" role="tablist" aria-label="检索策略切换">
+          <button
+            v-for="st in coreStrategies"
+            :key="st.key"
+            type="button"
+            role="tab"
+            class="strategy-pill"
+            :class="{ active: filters.orderBy === st.key }"
+            :aria-selected="filters.orderBy === st.key"
+            @click="pickStrategy(st.key)"
+          >
+            {{ st.label }}
+          </button>
+        </div>
+
         <el-select v-model="filters.categoryId" clearable placeholder="全部频道" aria-label="频道">
           <el-option
             v-for="category in categories"
@@ -228,7 +336,17 @@ onBeforeUnmount(() => version++)
     </ContentState>
 
     <template v-else>
-      <p class="result-count">与「{{ activeKeyword }}」相关的 {{ total }} 篇内容</p>
+      <div class="result-summary-bar">
+        <p class="result-count">与「{{ activeKeyword }}」相关的 {{ total }} 篇内容</p>
+        <div class="exec-meta">
+          <span v-if="executedStrategy" class="exec-badge">
+            执行策略 · {{ strategies[executedStrategy] || executedStrategy }}
+          </span>
+          <span v-if="elapsedMs != null" class="exec-badge muted">
+            耗时 {{ elapsedMs }} ms
+          </span>
+        </div>
+      </div>
       <div class="result-list">
         <article
           v-for="item in cards"
@@ -315,20 +433,21 @@ onBeforeUnmount(() => version++)
   display: flex;
   gap: 14px;
   align-items: center;
-  background: #ffffff;
-  border: 1px solid rgba(15, 23, 42, 0.1);
+  background: var(--surface-subtle);
+  border: 1px solid var(--line-strong);
   border-radius: 14px;
   padding: 6px 8px 6px 16px;
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .search-input-row:focus-within {
-  border-color: var(--brand);
-  box-shadow: 0 0 0 3px rgba(0, 102, 255, 0.12);
+  border-color: var(--accent);
+  background: var(--surface);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .search-input-row > svg {
-  color: var(--brand);
+  color: var(--accent);
 }
 
 .search-input-row input {
@@ -342,23 +461,135 @@ onBeforeUnmount(() => version++)
   color: var(--ink);
 }
 
-.search-filters {
+.history-strip {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding-top: 16px;
-  margin-top: 16px;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
 }
 
-.search-filters > span {
+.history-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-size: 12px;
   font-weight: 600;
   color: var(--muted);
-  margin-right: 4px;
+  white-space: nowrap;
+}
+
+.history-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.history-chip {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  transition: border-color 0.15s ease;
+}
+
+.history-chip:hover {
+  border-color: var(--accent-ring);
+}
+
+.history-term {
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 550;
+  padding: 4px 6px 4px 10px;
+  cursor: pointer;
+}
+
+.history-term:hover {
+  color: var(--accent);
+}
+
+.history-remove {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  display: inline-grid;
+  place-items: center;
+  padding: 4px 8px 4px 2px;
+  cursor: pointer;
+}
+
+.history-remove:hover {
+  color: var(--danger);
+}
+
+.history-clear {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.history-clear:hover {
+  color: var(--accent);
+}
+
+.search-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  padding-top: 14px;
+  margin-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.strategy-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  gap: 2px;
+}
+
+.strategy-pill {
+  border: 0;
+  background: transparent;
+  color: var(--sub);
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 5px 11px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.strategy-pill:hover {
+  color: var(--ink);
+}
+
+.strategy-pill.active {
+  background: var(--surface);
+  color: var(--accent);
+  box-shadow: var(--shadow-xs);
 }
 
 .search-filters > .el-select {
-  width: 160px;
+  width: 144px;
 }
 
 .search-filters .text-action {
@@ -369,6 +600,44 @@ onBeforeUnmount(() => version++)
 .search-skeleton {
   padding: 32px;
   margin-top: 24px;
+}
+
+.result-summary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin: 22px 0 14px;
+}
+
+.result-summary-bar .result-count {
+  margin: 0;
+}
+
+.exec-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.exec-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-ring);
+  font-variant-numeric: tabular-nums;
+}
+
+.exec-badge.muted {
+  background: var(--surface-subtle);
+  color: var(--sub);
+  border-color: var(--border);
 }
 
 .result-count {
@@ -409,7 +678,7 @@ onBeforeUnmount(() => version++)
   height: 136px;
   overflow: hidden;
   border-radius: 12px;
-  background: #f1f5f9;
+  background: var(--surface-subtle);
   text-decoration: none;
 }
 
@@ -441,8 +710,9 @@ onBeforeUnmount(() => version++)
 .meta-external {
   padding: 2px 7px;
   border-radius: 5px;
-  background: rgba(15, 23, 42, 0.05);
-  color: var(--text);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--sub);
   font-size: 10.5px;
   font-weight: 600;
 }

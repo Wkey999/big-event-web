@@ -8,9 +8,18 @@ import AppIcon from '@/components/AppIcon.vue'
 import AnswerText from '@/components/AnswerText.vue'
 import AiSettingsDialog from '@/components/AiSettingsDialog.vue'
 import { useAiSettingsStore } from '@/stores/aiSettings'
+import { useUserStore } from '@/stores/user'
+import {
+  clearAskSession,
+  loadAskSession,
+  resolveAskScope,
+  saveAskSession,
+} from '@/utils/askSession'
 
 const route = useRoute()
 const ai = useAiSettingsStore()
+const userStore = useUserStore()
+const sessionScope = computed(() => resolveAskScope(userStore.userInfo, userStore.token))
 const providerName = computed(
   () =>
     ai.providers.find((p) => p.id === ai.configuration?.provider)?.name ||
@@ -39,6 +48,9 @@ const voiceBusy = computed(() => phase.value !== 'idle')
 const answer = ref('')
 const lastLocal = ref(false)
 const references = ref([])
+const turns = ref([])
+const contextExpiredNotice = ref(false)
+const activeMode = ref('local')
 const spokenTitles = computed(() => lastLocal.value && !references.value.some(r => answer.value.includes('《' + r.title + '》'))
   ? references.value.slice(0, 3).map((item, index) => '第' + (index + 1) + '篇，' + item.title + '。').join('')
   : '')
@@ -47,12 +59,75 @@ const errorMessage = ref('')
 const notice = ref('')
 const status = ref('')
 let current
+
+const hasConversation = computed(() => turns.value.length > 0 || Boolean(submittedQuestion.value))
+
+function modeBadgeText(mode, degraded) {
+  if (mode === 'local') return '仅本地检索'
+  if (degraded) return '已降级本地检索'
+  if (mode === 'custom') return '自定义 API'
+  return '平台 AI'
+}
+
+function formatTurnTime(ts) {
+  if (!ts) return ''
+  try {
+    const d = new Date(ts)
+    if (Number.isNaN(d.getTime())) return ''
+    const pad = (n) => String(n).padStart(2, '0')
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+  } catch {
+    return ''
+  }
+}
+
+function restorePersistedSession(scope) {
+  const { session, contextExpired } = loadAskSession(window.localStorage, scope)
+  contextExpiredNotice.value = contextExpired
+  if (!session || !session.turns.length) {
+    turns.value = []
+    context.value = null
+    return
+  }
+  turns.value = session.turns
+  context.value = session.context || null
+  const last = session.turns.at(-1)
+  if (last) {
+    answer.value = last.answer || ''
+    references.value = Array.isArray(last.references) ? last.references : []
+    lastLocal.value = last.mode === 'local'
+    timings.value = last.timings || {}
+  }
+}
+
+function persistCurrentSession() {
+  saveAskSession(window.localStorage, sessionScope.value, {
+    updatedAt: Date.now(),
+    context: context.value,
+    turns: turns.value,
+  })
+}
+
+watch(
+  sessionScope,
+  (nextScope) => {
+    if (loading.value) return
+    submittedQuestion.value = ''
+    errorMessage.value = ''
+    notice.value = ''
+    restorePersistedSession(nextScope)
+  },
+  { immediate: true },
+)
 function accountChanged(event) {
   if (event.key !== 'token' && event.key !== null) return
   stop()
   current = null
   loading.value = false
-  reset()
+  submittedQuestion.value = ''
+  errorMessage.value = ''
+  notice.value = ''
+  restorePersistedSession(resolveAskScope(userStore.userInfo, localStorage.getItem('token') || ''))
 }
 onBeforeUnmount(() => {
   current?.abort()
@@ -101,11 +176,13 @@ async function submitQuestion(text = question.value, local = false, forceAudio =
   if (!value || loading.value || voiceBusy.value) return
   lastLocal.value = local
   const mode = local ? 'local' : ai.mode
+  activeMode.value = mode
   const config = mode === 'custom' ? ai.snapshot() : null
   if ((mode === 'custom' && !config) || (mode === 'platform' && !ai.trialReady)) {
     ai.openSettings()
     return
   }
+  contextExpiredNotice.value = false
   message.value = ''
   speech.stop()
   const readAloud = forceAudio || autoplay.value
@@ -141,6 +218,22 @@ async function submitQuestion(text = question.value, local = false, forceAudio =
     if (controller.signal.aborted) return
     timings.value.done = Math.round(performance.now() - start)
     context.value = bookmark?.id ? bookmark : null
+    turns.value = [
+      ...turns.value,
+      {
+        id: `${Date.now()}-${turns.value.length + 1}`,
+        question: value,
+        answer: answer.value,
+        references: references.value,
+        mode,
+        degraded: Boolean(notice.value),
+        notice: notice.value,
+        timings: { ...timings.value },
+        createdAt: Date.now(),
+      },
+    ]
+    submittedQuestion.value = ''
+    persistCurrentSession()
     if (readAloud) speech.push(spokenTitles.value, true)
   } catch (error) {
     if (current !== controller) return
@@ -148,8 +241,27 @@ async function submitQuestion(text = question.value, local = false, forceAudio =
     const message = controller.signal.aborted
       ? controller.signal.reason === 'timeout' ? '搜索超时，请重试。' : '已停止生成。'
       : error.message || '连接中断，请稍后重试。'
-    if (answer.value) notice.value = message + ' 以下为部分回答。'
-    else errorMessage.value = message
+    if (answer.value) {
+      notice.value = message + ' 以下为部分回答。'
+      turns.value = [
+        ...turns.value,
+        {
+          id: `${Date.now()}-${turns.value.length + 1}`,
+          question: value,
+          answer: answer.value,
+          references: references.value,
+          mode,
+          degraded: true,
+          notice: notice.value,
+          timings: { ...timings.value },
+          createdAt: Date.now(),
+        },
+      ]
+      submittedQuestion.value = ''
+      persistCurrentSession()
+    } else {
+      errorMessage.value = message
+    }
   } finally {
     clearTimeout(timeout)
     if (current === controller) {
@@ -165,6 +277,9 @@ function reset() {
   speech.stop()
   cancel()
   context.value = null
+  contextExpiredNotice.value = false
+  turns.value = []
+  clearAskSession(window.localStorage, sessionScope.value)
   sentAt = null
   asrMs.value = null
   timings.value = {}
@@ -172,6 +287,7 @@ function reset() {
   submittedQuestion.value = ''
   question.value = ''
   references.value = []
+  notice.value = ''
   errorMessage.value = ''
 }
 </script>
@@ -183,7 +299,7 @@ function reset() {
 
       <button type="button" class="button button-secondary" :disabled="loading" @click="reset">
         <AppIcon name="pen" :size="15" />
-        重新提问
+        开启新对话
       </button>
       <div class="search-boundary">
         <AppIcon name="shield" :size="18" />
@@ -197,8 +313,20 @@ function reset() {
 
     <main class="ask-main">
       <header class="ask-heading">
-        <h1>你想了解什么？</h1>
-        <p>回答附有文章出处，可点开核对。</p>
+        <div>
+          <h1>你想了解什么？</h1>
+          <p>回答附有文章出处，可点开核对；当前会话自动本地保存，刷新不丢失。</p>
+        </div>
+        <button
+          v-if="hasConversation"
+          type="button"
+          class="button button-secondary new-chat-btn"
+          :disabled="loading"
+          @click="reset"
+        >
+          <AppIcon name="pen" :size="14" />
+          开启新对话
+        </button>
       </header>
 
       <div class="api-banner">
@@ -239,7 +367,11 @@ function reset() {
           @click="readCommand('播放我的语音简报')">生成并朗读</button>
       </div>
 
-      <div v-if="!submittedQuestion" class="ask-intro">
+      <div v-if="contextExpiredNotice" class="session-expired-banner" role="status">
+        距上次追问已超过 15 分钟，引用上下文已自动过期；历史回答仍完整保留，后续提问将开启新语境。
+      </div>
+
+      <div v-if="!hasConversation" class="ask-intro">
         <span class="intro-spark">✦</span>
         <h2>试试这些问题</h2>
         <div class="question-suggestions">
@@ -251,75 +383,138 @@ function reset() {
       </div>
 
       <div v-else class="answer-area" aria-live="polite">
-        <div class="question-bubble">{{ submittedQuestion }}</div>
+        <div v-for="(turn, tIdx) in turns" :key="turn.id" class="turn-block">
+          <div class="question-bubble">{{ turn.question }}</div>
 
-        <p v-if="notice" role="status">{{ notice }}</p>
-        <div v-if="loading && !answer" class="answer-loading">
-          <div class="answer-label">
-            <AppIcon name="spark" :size="18" />
-            BOOM AI
-          </div>
-          <p>{{ status }}</p>
-          <el-skeleton :rows="3" animated />
-          <span>工具检索和模型生成可能需要一些时间。</span>
-        </div>
+          <p v-if="turn.notice" class="turn-notice" role="status">{{ turn.notice }}</p>
 
-        <div v-else-if="errorMessage" class="ask-error" role="alert">
-          <AppIcon name="refresh" :size="22" />
-          <h3>这次没能完成搜索</h3>
-          <p>{{ errorMessage }}</p>
-          <button class="button button-secondary" @click="submitQuestion(submittedQuestion, lastLocal)">
-            重试这次提问
-          </button>
-          <RouterLink to="/search" class="text-action">也可以使用关键词搜索</RouterLink>
-        </div>
-
-        <article v-else class="answer-content">
-          <div class="answer-label">
-            <AppIcon name="spark" :size="18" />
-            BOOM AI
-          </div>
-          <AnswerText :text="answer" />
-
-          <section v-if="references.length" class="answer-references">
-            <div class="references-heading">
-              <h2>参考内容</h2>
-              <span>{{ references.length }} 篇真实社区文章</span>
-            </div>
-            <RouterLink
-              v-for="(reference, index) in references"
-              :key="reference.id"
-              class="reference-item"
-              :to="{ name: 'read', params: { id: reference.id }, query: { mode: 'ask' },
-                state: { citation: reference.sourceUrl ? null : reference.excerpt || null, citedId: reference.id } }"
-            >
-              <span class="reference-number">{{ !loading && context?.selected ? context.selected : index + 1 }}</span>
-              <span class="reference-copy">
-                <strong>{{ reference.title }}</strong>
-                <small v-if="reference.recommendationReason">推荐理由 · {{ reference.recommendationReason }}</small>
-                <small v-if="!reference.sourceUrl">{{reference.excerpt ? '打开并定位正文摘录' : '无精确摘录，打开文章浏览'}}</small>
-                <span>
-                  {{
-                    reference.sourceUrl
-                      ? '站内仅保存来源信息，打开卡片前往原网站阅读。'
-                      : reference.excerpt ? '正文摘录 · ' + reference.excerpt : reference.summary || '打开文章查看完整内容'
-                  }}
+          <article class="answer-content">
+            <div class="answer-label-row">
+              <div class="answer-label">
+                <AppIcon name="spark" :size="18" />
+                BOOM AI
+              </div>
+              <div class="turn-meta">
+                <span class="mode-pill" :class="{ degraded: turn.degraded }">
+                  {{ modeBadgeText(turn.mode, turn.degraded) }}
                 </span>
-                <small>
-                  {{ reference.sourceName || reference.authorNickname || '社区作者' }}
-                  <span v-if="reference.categoryName"> · {{ reference.categoryName }}</span>
-                  <span v-if="reference.publishedAt"> · {{ formatTime(reference.publishedAt) }}</span>
-                </small>
-              </span>
-              <AppIcon name="external" :size="17" />
-            </RouterLink>
-          </section>
+                <span v-if="turn.createdAt" class="turn-time">{{ formatTurnTime(turn.createdAt) }}</span>
+              </div>
+            </div>
+            <AnswerText :text="turn.answer" />
 
-          <p v-else-if="!loading && !notice" class="no-references">
-            本次没有检索到可引用的站内文章。可以换一个关键词或时间范围再试。
-          </p>
-          <p v-if="!notice && !loading" class="answer-footnote">AI 回答可能存在偏差，重要信息请打开引用文章核对。</p>
-        </article>
+            <section v-if="turn.references?.length" class="answer-references">
+              <div class="references-heading">
+                <h2>参考内容</h2>
+                <span>{{ turn.references.length }} 篇真实社区文章</span>
+              </div>
+              <RouterLink
+                v-for="(reference, index) in turn.references"
+                :key="reference.id"
+                class="reference-item"
+                :to="{ name: 'read', params: { id: reference.id }, query: { mode: 'ask' },
+                  state: { citation: reference.sourceUrl ? null : reference.excerpt || null, citedId: reference.id } }"
+              >
+                <span class="reference-number">
+                  {{ tIdx === turns.length - 1 && !loading && context?.selected ? context.selected : index + 1 }}
+                </span>
+                <span class="reference-copy">
+                  <strong>{{ reference.title }}</strong>
+                  <small v-if="reference.recommendationReason">推荐理由 · {{ reference.recommendationReason }}</small>
+                  <small v-if="!reference.sourceUrl">{{ reference.excerpt ? '打开并定位正文摘录' : '无精确摘录，打开文章浏览' }}</small>
+                  <span>
+                    {{
+                      reference.sourceUrl
+                        ? '站内仅保存来源信息，打开卡片前往原网站阅读。'
+                        : reference.excerpt ? '正文摘录 · ' + reference.excerpt : reference.summary || '打开文章查看完整内容'
+                    }}
+                  </span>
+                  <small>
+                    {{ reference.sourceName || reference.authorNickname || '社区作者' }}
+                    <span v-if="reference.categoryName"> · {{ reference.categoryName }}</span>
+                    <span v-if="reference.publishedAt"> · {{ formatTime(reference.publishedAt) }}</span>
+                  </small>
+                </span>
+                <AppIcon name="external" :size="17" />
+              </RouterLink>
+            </section>
+
+            <p v-else-if="!turn.notice" class="no-references">
+              本次没有检索到可引用的站内文章。可以换一个关键词或时间范围再试。
+            </p>
+            <p v-if="!turn.notice" class="answer-footnote">AI 回答可能存在偏差，重要信息请打开引用文章核对。</p>
+          </article>
+        </div>
+
+        <template v-if="submittedQuestion">
+          <div class="question-bubble">{{ submittedQuestion }}</div>
+
+          <p v-if="notice" class="turn-notice" role="status">{{ notice }}</p>
+          <div v-if="loading && !answer" class="answer-loading">
+            <div class="answer-label">
+              <AppIcon name="spark" :size="18" />
+              BOOM AI
+            </div>
+            <p>{{ status }}</p>
+            <el-skeleton :rows="3" animated />
+            <span>工具检索和模型生成可能需要一些时间。</span>
+          </div>
+
+          <div v-else-if="errorMessage" class="ask-error" role="alert">
+            <AppIcon name="refresh" :size="22" />
+            <h3>这次没能完成搜索</h3>
+            <p>{{ errorMessage }}</p>
+            <button class="button button-secondary" @click="submitQuestion(submittedQuestion, lastLocal)">
+              重试这次提问
+            </button>
+            <RouterLink to="/search" class="text-action">也可以使用关键词搜索</RouterLink>
+          </div>
+
+          <article v-else class="answer-content">
+            <div class="answer-label-row">
+              <div class="answer-label">
+                <AppIcon name="spark" :size="18" />
+                BOOM AI
+              </div>
+              <span class="mode-pill">{{ modeBadgeText(activeMode, Boolean(notice)) }}</span>
+            </div>
+            <AnswerText :text="answer" />
+
+            <section v-if="references.length" class="answer-references">
+              <div class="references-heading">
+                <h2>参考内容</h2>
+                <span>{{ references.length }} 篇真实社区文章</span>
+              </div>
+              <RouterLink
+                v-for="(reference, index) in references"
+                :key="reference.id"
+                class="reference-item"
+                :to="{ name: 'read', params: { id: reference.id }, query: { mode: 'ask' },
+                  state: { citation: reference.sourceUrl ? null : reference.excerpt || null, citedId: reference.id } }"
+              >
+                <span class="reference-number">{{ index + 1 }}</span>
+                <span class="reference-copy">
+                  <strong>{{ reference.title }}</strong>
+                  <small v-if="reference.recommendationReason">推荐理由 · {{ reference.recommendationReason }}</small>
+                  <small v-if="!reference.sourceUrl">{{ reference.excerpt ? '打开并定位正文摘录' : '无精确摘录，打开文章浏览' }}</small>
+                  <span>
+                    {{
+                      reference.sourceUrl
+                        ? '站内仅保存来源信息，打开卡片前往原网站阅读。'
+                        : reference.excerpt ? '正文摘录 · ' + reference.excerpt : reference.summary || '打开文章查看完整内容'
+                    }}
+                  </span>
+                  <small>
+                    {{ reference.sourceName || reference.authorNickname || '社区作者' }}
+                    <span v-if="reference.categoryName"> · {{ reference.categoryName }}</span>
+                    <span v-if="reference.publishedAt"> · {{ formatTime(reference.publishedAt) }}</span>
+                  </small>
+                </span>
+                <AppIcon name="external" :size="17" />
+              </RouterLink>
+            </section>
+          </article>
+        </template>
       </div>
 
       <div v-if="context && !loading" class="follow-row">
@@ -486,6 +681,14 @@ function reset() {
   padding: 36px 45px;
 }
 
+.ask-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
 .ask-heading h1 {
   font-size: 30px;
   letter-spacing: -0.9px;
@@ -498,6 +701,87 @@ function reset() {
   font-size: 13px;
   color: var(--muted);
   margin: 0;
+}
+
+.new-chat-btn {
+  margin-top: 8px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.session-expired-banner {
+  margin: 14px 0 4px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(217, 119, 6, 0.1);
+  border: 1px solid rgba(217, 119, 6, 0.24);
+  color: #b45309;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+:global(.boom-dark) .session-expired-banner {
+  background: rgba(251, 191, 36, 0.12);
+  border-color: rgba(251, 191, 36, 0.26);
+  color: #fcd34d;
+}
+
+.turn-block + .turn-block {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+}
+
+.answer-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.turn-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mode-pill {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-ring);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.mode-pill.degraded {
+  background: rgba(217, 119, 6, 0.12);
+  color: #b45309;
+  border-color: rgba(217, 119, 6, 0.25);
+}
+
+:global(.boom-dark) .mode-pill.degraded {
+  background: rgba(251, 191, 36, 0.14);
+  color: #fcd34d;
+  border-color: rgba(251, 191, 36, 0.28);
+}
+
+.turn-time {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.turn-notice {
+  font-size: 12.5px;
+  color: var(--sub);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  padding: 8px 12px;
+  border-radius: 10px;
+  margin: 0 0 12px;
 }
 
 .ask-intro {
@@ -522,8 +806,8 @@ function reset() {
 }
 
 .question-suggestions button {
-  border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
   border-radius: 12px;
   display: flex;
   justify-content: space-between;
@@ -533,14 +817,15 @@ function reset() {
   font-size: 13px;
   font-weight: 600;
   text-align: left;
-  color: var(--text);
+  color: var(--ink);
+  cursor: pointer;
   transition: all 0.18s ease;
 }
 
 .question-suggestions button:hover {
-  background: #ffffff;
-  border-color: var(--brand);
-  color: var(--brand);
+  background: var(--surface);
+  border-color: var(--accent);
+  color: var(--accent);
   transform: translateX(2px);
 }
 
@@ -551,8 +836,8 @@ function reset() {
 .question-bubble {
   max-width: 87%;
   width: fit-content;
-  margin: 12px 0 24px auto;
-  background: var(--ink);
+  margin: 12px 0 20px auto;
+  background: var(--accent);
   color: #ffffff;
   padding: 12px 18px;
   border-radius: 16px 16px 4px 16px;
@@ -595,8 +880,8 @@ function reset() {
   align-items: flex-start;
   gap: 12px;
   padding: 14px 16px;
-  background: rgba(255, 255, 255, 0.9);
-  border: 1px solid var(--line);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
   border-radius: 12px;
   text-decoration: none;
   margin-top: 9px;
@@ -604,8 +889,8 @@ function reset() {
 }
 
 .reference-item:hover {
-  border-color: var(--brand);
-  background: #ffffff;
+  border-color: var(--accent);
+  background: var(--surface);
   transform: translateY(-1px);
 }
 
@@ -710,7 +995,7 @@ function reset() {
 
 .listen-bar, .follow-row {
   display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap;
-  padding: 14px 16px; margin: 14px 0; background: #f3f7fc; border-radius: 14px; font-size: 13px;
+  padding: 14px 16px; margin: 14px 0; background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 14px; font-size: 13px;
 }
 .listen-bar { justify-content: space-between; }
 .listen-bar small, .follow-row small, .latencies small {
@@ -721,10 +1006,10 @@ function reset() {
 .latencies summary { cursor: pointer; }
 .latencies span { display: inline-block; margin: 6px 16px 0 0; font-variant-numeric: tabular-nums; }
 .ask-composer {
-  border: 1px solid rgba(15, 23, 42, 0.12);
+  border: 1px solid var(--line-strong);
   border-radius: 16px;
   padding: 14px 16px;
-  background: #ffffff;
+  background: var(--surface);
   margin-top: 16px;
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
