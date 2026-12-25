@@ -8,6 +8,8 @@ export const logout = () => request.post('/user/logout')
 
 export const getUserInfo = () => request.get('/user/userInfo')
 
+export const getProfileActivity = () => request.get('/user/profile/activity')
+
 export const updateUserInfo = (data) => request.put('/user/update', data)
 
 // body key 是后端 UserUpdatePwdDTO 约定的下划线命名，别改成驼峰

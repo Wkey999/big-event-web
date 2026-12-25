@@ -1,9 +1,26 @@
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, inject, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import {
+  Activity,
+  Bookmark,
+  Clock,
+  Compass,
+  Eye,
+  Heart,
+  MessageSquare,
+  RefreshCw,
+  RotateCcw,
+  SlidersHorizontal,
+  Users,
+} from '@lucide/vue'
 import { useUserStore } from '@/stores/user'
-import { updatePassword, updateUserInfo, uploadImage } from '@/api/user'
+import { getProfileActivity, updatePassword, updateUserInfo, uploadImage } from '@/api/user'
+import { listCategories } from '@/api/category'
+import { channelsKey } from '@/composables/useGlass'
+import request from '@/utils/request'
+import { formatTime } from '@/utils/format'
 import AppIcon from '@/components/AppIcon.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
 import PresetAvatarDialog from '@/components/PresetAvatarDialog.vue'
@@ -12,16 +29,169 @@ import { avatarPresets, featuredAvatars } from '@/utils/avatars'
 const router = useRouter()
 const userStore = useUserStore()
 
+const injectedChannels = inject(channelsKey, null)
+const fallbackChannels = ref([])
+const allChannels = computed(() =>
+  injectedChannels ? injectedChannels.channels.value : fallbackChannels.value,
+)
+const channelNameMap = computed(() =>
+  Object.fromEntries(allChannels.value.map((c) => [c.id, c.categoryName])),
+)
+
 const infoRef = ref()
 const pwdRef = ref()
 const savingInfo = ref(false)
 const savingPwd = ref(false)
 const avatarUploading = ref(false)
-const activeSection = ref('profile')
+const activeSection = ref('insights')
 const savedInfo = ref(null)
 const galleryOpen = ref(false)
 const busy = computed(() => savingInfo.value || savingPwd.value || avatarUploading.value)
 
+// ---- P6: 兴趣画像 + 少推荐管理 + 互动足迹 ----
+const activityLoading = ref(false)
+const activityError = ref(false)
+const refreshingProfile = ref(false)
+const activity = ref({
+  stats: { browseCount: 0, likeCount: 0, collectCount: 0, commentCount: 0, followingCount: 0 },
+  sampleSize: 0,
+  activeHours: '',
+  interests: [],
+  recentBrowses: [],
+  recentInteractions: [],
+})
+
+const reducedIds = ref([])
+const reducedBusy = ref(false)
+const selectedReduceId = ref(null)
+
+const availableToReduce = computed(() =>
+  allChannels.value.filter((c) => !reducedIds.value.includes(c.id)),
+)
+
+const kpiCards = computed(() => [
+  { key: 'browse', label: '已浏览文章', value: activity.value.stats?.browseCount ?? 0, icon: Eye },
+  { key: 'like', label: '点赞文章', value: activity.value.stats?.likeCount ?? 0, icon: Heart },
+  { key: 'collect', label: '收藏文章', value: activity.value.stats?.collectCount ?? 0, icon: Bookmark },
+  { key: 'comment', label: '发表评论', value: activity.value.stats?.commentCount ?? 0, icon: MessageSquare },
+  { key: 'following', label: '关注作者', value: activity.value.stats?.followingCount ?? 0, icon: Users },
+])
+
+function notifyRecommendationSync() {
+  try {
+    localStorage.setItem('boom:pref-sync', String(Date.now()))
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+async function loadActivity() {
+  activityLoading.value = true
+  activityError.value = false
+  try {
+    const res = await getProfileActivity()
+    if (res.data) {
+      activity.value = {
+        stats: res.data.stats || { browseCount: 0, likeCount: 0, collectCount: 0, commentCount: 0, followingCount: 0 },
+        sampleSize: res.data.sampleSize || 0,
+        activeHours: res.data.activeHours || '',
+        interests: Array.isArray(res.data.interests) ? res.data.interests : [],
+        recentBrowses: Array.isArray(res.data.recentBrowses) ? res.data.recentBrowses : [],
+        recentInteractions: Array.isArray(res.data.recentInteractions) ? res.data.recentInteractions : [],
+      }
+    }
+  } catch {
+    activityError.value = true
+  } finally {
+    activityLoading.value = false
+  }
+}
+
+async function loadReducedCategories() {
+  try {
+    const res = await request.get('/article/reduced-categories', { silent: true })
+    reducedIds.value = Array.isArray(res.data) ? res.data : []
+  } catch {
+    // keep current list
+  }
+}
+
+async function refreshInterestProfile() {
+  if (refreshingProfile.value) return
+  refreshingProfile.value = true
+  try {
+    await request.post('/profile/refresh', {}, { silent: true })
+    await loadActivity()
+    notifyRecommendationSync()
+    ElMessage.success('兴趣画像已重算，首页推荐已同步更新')
+  } catch {
+    ElMessage.error('重算画像失败，请稍后重试')
+  } finally {
+    refreshingProfile.value = false
+  }
+}
+
+async function addReducedChannel() {
+  const id = Number(selectedReduceId.value)
+  if (!id || reducedBusy.value) return
+  reducedBusy.value = true
+  try {
+    const res = await request.put(`/article/reduced-categories/${id}`)
+    reducedIds.value = Array.isArray(res.data) ? res.data : [...new Set([...reducedIds.value, id])]
+    selectedReduceId.value = null
+    notifyRecommendationSync()
+    ElMessage.success(`已减少推荐「${channelNameMap.value[id] || `频道 ${id}`}」`)
+  } catch {
+    // interceptor handles error
+  } finally {
+    reducedBusy.value = false
+  }
+}
+
+async function restoreReducedChannel(id) {
+  if (!id || reducedBusy.value) return
+  reducedBusy.value = true
+  try {
+    const res = await request.delete(`/article/reduced-categories/${id}`)
+    reducedIds.value = Array.isArray(res.data) ? res.data : reducedIds.value.filter((x) => x !== id)
+    notifyRecommendationSync()
+    ElMessage.success(`已恢复推荐「${channelNameMap.value[id] || `频道 ${id}`}」`)
+  } catch {
+    // interceptor handles error
+  } finally {
+    reducedBusy.value = false
+  }
+}
+
+function interactionBadge(actionType) {
+  if (actionType === 'both') return '已赞·已藏'
+  if (actionType === 'collect') return '收藏'
+  return '点赞'
+}
+
+function formatActiveHours(raw) {
+  if (!raw) return ''
+  return raw
+    .split(',')
+    .map((h) => h.trim())
+    .filter(Boolean)
+    .map((h) => `${h.padStart(2, '0')}:00`)
+    .join(' / ')
+}
+
+onMounted(() => {
+  if (!injectedChannels) {
+    listCategories()
+      .then((res) => {
+        fallbackChannels.value = res.data || []
+      })
+      .catch(() => {})
+  }
+  loadActivity()
+  loadReducedCategories()
+})
+
+// ---- 基本资料与安全设置（保留原有完整能力） ----
 const infoForm = reactive({ nickname: '', email: '', avatar: '' })
 const pwdForm = reactive({ old_pwd: '', new_pwd: '', re_pwd: '' })
 
@@ -43,7 +213,6 @@ const additionalAvatarSelected = computed(
     !featuredAvatars.some((item) => item.src === infoForm.avatar),
 )
 
-// 布局会 fetch userInfo，但子页面比布局先 mounted，所以用 watch 等数据到位再回填，只填一次
 let filled = false
 watch(
   () => userStore.userInfo,
@@ -60,7 +229,6 @@ watch(
   { immediate: true },
 )
 
-// 规则与后端 UserUpdateDTO 一致：昵称 1-10 位非空字符，邮箱必填且格式正确
 const infoRules = {
   nickname: [
     { required: true, message: '请输入昵称', trigger: 'blur' },
@@ -80,7 +248,6 @@ function validateRePwd(rule, value, callback) {
   callback()
 }
 
-// 新密码被改动后重新校验确认密码，否则「先填确认密码再改新密码」会漏判
 function validateNewPwd(rule, value, callback) {
   if (pwdForm.re_pwd) {
     pwdRef.value?.validateField('re_pwd').catch(() => {})
@@ -88,7 +255,6 @@ function validateNewPwd(rule, value, callback) {
   callback()
 }
 
-// 新密码规则与后端 UserUpdatePwdDTO 一致：6-20 位非空字符
 const pwdRules = {
   old_pwd: [{ required: true, message: '请输入原密码', trigger: 'blur' }],
   new_pwd: [
@@ -104,7 +270,6 @@ const pwdRules = {
 
 function beforeAvatarUpload(file) {
   if (busy.value) return false
-  // 后端只认这几个后缀，先在本地拦一道省一次上传
   if (!/\.(jpe?g|png|gif|webp)$/i.test(file.name)) {
     ElMessage.error('只支持 jpg/png/gif/webp 格式的图片')
     return false
@@ -120,8 +285,6 @@ function beforeAvatarUpload(file) {
   return true
 }
 
-// 不用 el-upload 默认的 action 上传：那样带不上 Authorization 头，也解不开 Result 包装。
-// 上传成功只更新表单预览，点「保存修改」才随 nickname/email 一起落库
 async function customAvatarUpload({ file }) {
   avatarUploading.value = true
   try {
@@ -129,7 +292,7 @@ async function customAvatarUpload({ file }) {
     infoForm.avatar = res.data
     ElMessage.success('头像上传成功，记得点保存')
   } catch {
-    // 错误提示已由 axios 拦截器统一弹出
+    // handled by interceptor
   } finally {
     avatarUploading.value = false
   }
@@ -145,10 +308,9 @@ async function handleSaveInfo() {
     await updateUserInfo(snapshot)
     savedInfo.value = snapshot
     ElMessage.success('保存成功')
-    // 刷新 store，头部头像和昵称才会同步
     await userStore.fetchUserInfo()
   } catch {
-    // 错误提示已由 axios 拦截器统一弹出
+    // handled by interceptor
   } finally {
     savingInfo.value = false
   }
@@ -161,12 +323,11 @@ async function handleChangePwd() {
   savingPwd.value = true
   try {
     await updatePassword({ old_pwd: pwdForm.old_pwd, new_pwd: pwdForm.new_pwd })
-    // JWT 是无状态的，旧令牌在过期前依然有效，所以改完密码直接踢回登录页重新认证
     userStore.logout()
     ElMessage.success('密码修改成功，请重新登录')
     router.push('/login')
   } catch {
-    // 错误提示已由 axios 拦截器统一弹出
+    // handled by interceptor
   } finally {
     savingPwd.value = false
   }
@@ -204,11 +365,11 @@ function switchSection(section) {
     </header>
 
     <div class="settings-layout">
-      <!-- 个人资料与导航 -->
+      <!-- 左侧身份卡片与导航 -->
       <aside class="identity-card surface">
         <div class="identity-cover" aria-hidden="true"></div>
         <div class="identity-summary">
-          <UserAvatar :size="104" :src="infoForm.avatar || undefined" class="identity-avatar">
+          <UserAvatar :size="96" :src="infoForm.avatar || undefined" class="identity-avatar">
             {{ avatarText }}
           </UserAvatar>
           <h2>{{ displayName }}</h2>
@@ -219,7 +380,21 @@ function switchSection(section) {
           </span>
         </div>
 
-        <nav class="settings-nav" aria-label="资料设置">
+        <nav class="settings-nav" aria-label="个人中心导航">
+          <button
+            type="button"
+            :class="{ active: activeSection === 'insights' }"
+            :aria-current="activeSection === 'insights' ? 'page' : undefined"
+            :disabled="busy"
+            @click="switchSection('insights')"
+          >
+            <Compass :size="18" />
+            <span>
+              兴趣与足迹
+              <small>兴趣权重、少推荐与阅读记录</small>
+            </span>
+            <AppIcon name="arrow" :size="14" />
+          </button>
           <button
             type="button"
             :class="{ active: activeSection === 'profile' }"
@@ -257,9 +432,198 @@ function switchSection(section) {
         </RouterLink>
       </aside>
 
-      <!-- 右侧基本资料雾透玻璃工作台 -->
+      <!-- 右侧：区块 1 & 区块 2（兴趣画像与推荐偏好 + 阅读与互动足迹） -->
+      <div v-if="activeSection === 'insights'" class="insights-stack">
+        <!-- 区块 1：我的兴趣画像与推荐偏好 -->
+        <section class="settings-panel surface" aria-labelledby="interest-pref-title">
+          <header class="settings-panel-heading">
+            <div>
+              <h2 id="interest-pref-title">我的兴趣画像与推荐偏好</h2>
+              <p>
+                近 7 天有效阅读与互动自动计算频道权重；可随时管理已减少推荐的频道，变更立即同步首页。
+              </p>
+            </div>
+            <button
+              type="button"
+              class="panel-action-btn"
+              :disabled="refreshingProfile || activityLoading"
+              @click="refreshInterestProfile"
+            >
+              <RefreshCw :size="14" :class="{ spin: refreshingProfile }" />
+              <span>{{ refreshingProfile ? '重算中…' : '重算并同步推荐' }}</span>
+            </button>
+          </header>
+
+          <div class="insights-body" v-loading="activityLoading">
+            <div v-if="activityError" class="inline-empty">
+              <span>暂时无法读取兴趣画像与足迹数据。</span>
+              <button type="button" class="text-action" @click="loadActivity">重试</button>
+            </div>
+
+            <template v-else>
+              <div class="interest-meta-row">
+                <span class="meta-pill">
+                  <Activity :size="13" />
+                  有效行为样本：{{ activity.sampleSize }} 次
+                </span>
+                <span v-if="formatActiveHours(activity.activeHours)" class="meta-pill">
+                  <Clock :size="13" />
+                  活跃时段：{{ formatActiveHours(activity.activeHours) }}
+                </span>
+              </div>
+
+              <div v-if="activity.interests.length" class="interest-bars">
+                <div
+                  v-for="item in activity.interests"
+                  :key="item.categoryId"
+                  class="interest-bar-row"
+                >
+                  <span class="interest-name">{{ item.categoryName }}</span>
+                  <div class="interest-track" aria-hidden="true">
+                    <div
+                      class="interest-fill"
+                      :style="{ width: Math.min(100, Math.max(4, Number(item.weightPercent || 0))) + '%' }"
+                    ></div>
+                  </div>
+                  <strong class="interest-pct">{{ Number(item.weightPercent || 0).toFixed(1) }}%</strong>
+                  <small class="interest-detail">阅读 {{ item.pv }} · 互动 {{ item.actions }}</small>
+                </div>
+              </div>
+              <p v-else class="inline-hint">
+                近 7 天暂无足够的有效阅读（停留 ≥ 5 秒）或点赞/收藏记录，目前首页将按多频道探索为你推荐。
+              </p>
+            </template>
+
+            <!-- 少推荐长期管理 -->
+            <div class="reduced-manager">
+              <div class="reduced-head">
+                <div class="reduced-title">
+                  <SlidersHorizontal :size="15" />
+                  <h3>已减少推荐的频道</h3>
+                  <span class="count-badge">{{ reducedIds.length }}</span>
+                </div>
+                <div class="reduced-add">
+                  <el-select
+                    v-model="selectedReduceId"
+                    size="small"
+                    placeholder="选择频道添加少推荐"
+                    :disabled="reducedBusy || !availableToReduce.length"
+                    class="reduced-select"
+                  >
+                    <el-option
+                      v-for="ch in availableToReduce"
+                      :key="ch.id"
+                      :label="ch.categoryName"
+                      :value="ch.id"
+                    />
+                  </el-select>
+                  <button
+                    type="button"
+                    class="panel-action-btn compact"
+                    :disabled="!selectedReduceId || reducedBusy"
+                    @click="addReducedChannel"
+                  >
+                    添加少推荐
+                  </button>
+                </div>
+              </div>
+
+              <div v-if="reducedIds.length" class="reduced-chips">
+                <div v-for="id in reducedIds" :key="id" class="reduced-chip">
+                  <span>{{ channelNameMap[id] || `频道 #${id}` }}</span>
+                  <button
+                    type="button"
+                    class="restore-btn"
+                    :disabled="reducedBusy"
+                    @click="restoreReducedChannel(id)"
+                  >
+                    <RotateCcw :size="12" />
+                    恢复推荐
+                  </button>
+                </div>
+              </div>
+              <p v-else class="inline-hint compact">
+                当前没有减少推荐的频道；如需屏蔽某类内容，可从右侧下拉框主动添加。
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <!-- 区块 2：我的阅读与互动足迹 -->
+        <section class="settings-panel surface" aria-labelledby="activity-footprint-title">
+          <header class="settings-panel-heading">
+            <div>
+              <h2 id="activity-footprint-title">我的阅读与互动足迹</h2>
+              <p>汇总你在社区中的阅读与互动统计，点击近期记录可快速回到原文继续阅读。</p>
+            </div>
+          </header>
+
+          <div class="insights-body">
+            <div class="kpi-grid">
+              <div v-for="kpi in kpiCards" :key="kpi.key" class="kpi-card">
+                <div class="kpi-icon">
+                  <component :is="kpi.icon" :size="16" />
+                </div>
+                <strong class="kpi-value">{{ kpi.value }}</strong>
+                <span class="kpi-label">{{ kpi.label }}</span>
+              </div>
+            </div>
+
+            <div class="footprint-columns">
+              <div class="footprint-box">
+                <div class="footprint-head">
+                  <h3>近期浏览</h3>
+                  <span>最近 {{ activity.recentBrowses.length }} 篇</span>
+                </div>
+                <div v-if="activity.recentBrowses.length" class="footprint-list">
+                  <RouterLink
+                    v-for="item in activity.recentBrowses"
+                    :key="'b-' + item.id"
+                    :to="`/read/${item.id}`"
+                    class="footprint-item"
+                  >
+                    <span class="footprint-title">{{ item.title }}</span>
+                    <span class="footprint-meta">
+                      <span class="mini-channel">{{ item.channel || '综合' }}</span>
+                      <span>{{ formatTime(item.time) }}</span>
+                    </span>
+                  </RouterLink>
+                </div>
+                <p v-else class="inline-hint compact">暂无已发布文章的浏览记录。</p>
+              </div>
+
+              <div class="footprint-box">
+                <div class="footprint-head">
+                  <h3>近期点赞与收藏</h3>
+                  <span>最近 {{ activity.recentInteractions.length }} 篇</span>
+                </div>
+                <div v-if="activity.recentInteractions.length" class="footprint-list">
+                  <RouterLink
+                    v-for="item in activity.recentInteractions"
+                    :key="'i-' + item.id"
+                    :to="`/read/${item.id}`"
+                    class="footprint-item"
+                  >
+                    <span class="footprint-title">{{ item.title }}</span>
+                    <span class="footprint-meta">
+                      <span class="mini-action" :class="item.actionType">
+                        {{ interactionBadge(item.actionType) }}
+                      </span>
+                      <span class="mini-channel">{{ item.channel || '综合' }}</span>
+                      <span>{{ formatTime(item.time) }}</span>
+                    </span>
+                  </RouterLink>
+                </div>
+                <p v-else class="inline-hint compact">暂无点赞或收藏记录。</p>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- 右侧：基本资料设置面板 -->
       <section
-        v-if="activeSection === 'profile'"
+        v-else-if="activeSection === 'profile'"
         class="settings-panel surface"
         aria-labelledby="profile-section-title"
       >
@@ -538,12 +902,12 @@ function switchSection(section) {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 22px;
+  margin-bottom: 20px;
 }
 
 .profile-page-heading h1 {
-  font-size: 28px;
-  letter-spacing: -0.9px;
+  font-size: 26px;
+  letter-spacing: -0.02em;
   font-weight: 800;
   margin: 4px 0;
   line-height: 1.3;
@@ -552,59 +916,39 @@ function switchSection(section) {
 
 .settings-layout {
   display: grid;
-  grid-template-columns: 260px minmax(0, 1fr);
-  gap: 24px;
+  grid-template-columns: 264px minmax(0, 1fr);
+  gap: 22px;
   align-items: start;
 }
 
-/* 左侧碳黑科技感铭牌 */
 .identity-card {
   overflow: hidden;
-  border-radius: 20px;
+  border-radius: 18px;
 }
 
 .identity-cover {
-  height: 92px;
-  background: radial-gradient(ellipse at 80% 10%, #74d0ff88, transparent 55%), linear-gradient(120deg, #122a57, #1b64dc 65%, #328eff);
+  height: 84px;
+  background: radial-gradient(ellipse at 80% 10%, #74d0ff88, transparent 55%),
+    linear-gradient(120deg, #122a57, #1b64dc 65%, #328eff);
   position: relative;
   overflow: hidden;
-}
-
-.identity-cover::before,
-.identity-cover::after {
-  content: '';
-  position: absolute;
-  right: -28px;
-  top: -78px;
-  width: 185px;
-  height: 185px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 50%;
-  transform: rotate(-25deg);
-}
-
-.identity-cover::after {
-  right: 17px;
-  top: -99px;
-  width: 230px;
-  height: 230px;
 }
 
 .identity-summary {
   text-align: center;
-  padding: 0 20px 24px;
+  padding: 0 20px 20px;
   position: relative;
 }
 
 .identity-avatar {
-  border: 4px solid #ffffff;
+  border: 4px solid var(--surface);
   box-sizing: content-box;
-  margin-top: -44px;
-  box-shadow: 0 8px 24px rgba(10, 13, 20, 0.14);
+  margin-top: -42px;
+  box-shadow: var(--shadow-sm);
 }
 
 .identity-summary h2 {
-  font-size: 20px;
+  font-size: 19px;
   font-weight: 800;
   margin: 10px 0 3px;
   overflow-wrap: anywhere;
@@ -624,9 +968,9 @@ function switchSection(section) {
   gap: 6px;
   font-size: 11px;
   font-weight: 700;
-  color: var(--brand);
-  background: var(--soft);
-  border: 1px solid rgba(0, 102, 255, 0.15);
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-ring);
   padding: 4px 12px;
   border-radius: 999px;
 }
@@ -634,15 +978,15 @@ function switchSection(section) {
 .identity-role > span {
   width: 6px;
   height: 6px;
-  background: var(--brand);
+  background: var(--accent);
   border-radius: 50%;
 }
 
 .settings-nav {
   display: grid;
   gap: 6px;
-  padding: 16px 12px;
-  border-top: 1px solid var(--line);
+  padding: 14px 12px;
+  border-top: 1px solid var(--border);
 }
 
 .settings-nav > button {
@@ -650,46 +994,43 @@ function switchSection(section) {
   align-items: center;
   gap: 11px;
   text-align: left;
-  padding: 12px 14px;
+  padding: 11px 13px;
   border: 1px solid transparent;
   border-radius: 12px;
   background: transparent;
-  color: var(--muted);
+  color: var(--sub);
   width: 100%;
-  transition: all 0.18s ease;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
 }
 
 .settings-nav > button:hover {
-  background: rgba(15, 23, 42, 0.04);
+  background: var(--surface-subtle);
   color: var(--ink);
 }
 
 .settings-nav > button.active {
-  color: #ffffff;
-  background: var(--ink);
-  box-shadow: 0 6px 16px -4px rgba(10, 13, 20, 0.2);
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-ring);
 }
 
 .settings-nav > button.active small {
-  color: rgba(255, 255, 255, 0.7);
+  color: var(--sub);
 }
 
 .settings-nav > button > span {
   flex: 1;
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 700;
 }
 
 .settings-nav small {
   display: block;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 400;
   color: var(--muted);
   margin-top: 2px;
-}
-
-.settings-nav > button > svg:last-child {
-  opacity: 0.7;
 }
 
 .identity-creator {
@@ -697,12 +1038,12 @@ function switchSection(section) {
   align-items: center;
   gap: 8px;
   text-decoration: none;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
-  color: var(--text);
-  padding: 16px 22px;
-  border-top: 1px solid var(--line);
-  transition: color 0.18s ease, background 0.18s ease;
+  color: var(--sub);
+  padding: 14px 20px;
+  border-top: 1px solid var(--border);
+  transition: color 0.16s ease, background 0.16s ease;
 }
 
 .identity-creator > svg:last-child {
@@ -710,39 +1051,440 @@ function switchSection(section) {
 }
 
 .identity-creator:hover {
-  color: var(--brand);
-  background: rgba(0, 102, 255, 0.04);
+  color: var(--accent);
+  background: var(--surface-subtle);
 }
 
-/* 右侧主设置面板 */
+/* 右侧工作区 */
+.insights-stack {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+}
+
 .settings-panel {
-  border-radius: 20px;
+  border-radius: 18px;
   overflow: hidden;
+  min-width: 0;
 }
 
 .settings-panel-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 20px;
-  padding: 20px 28px;
-  border-bottom: 1px solid var(--line);
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 18px 24px;
+  border-bottom: 1px solid var(--border);
 }
 
 .settings-panel-heading h2 {
-  font-size: 18px;
-  font-weight: 800;
+  font-size: 17px;
+  font-weight: 750;
   margin: 0 0 4px;
-  letter-spacing: -0.4px;
+  letter-spacing: -0.01em;
   color: var(--ink);
 }
 
 .settings-panel-heading p {
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--muted);
   margin: 0;
 }
 
+.panel-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.panel-action-btn:hover:not(:disabled) {
+  border-color: var(--accent-ring);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.panel-action-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.panel-action-btn.compact {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
+.spin {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.insights-body {
+  padding: 20px 24px 22px;
+  display: grid;
+  gap: 18px;
+}
+
+.interest-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.meta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--sub);
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.interest-bars {
+  display: grid;
+  gap: 11px;
+}
+
+.interest-bar-row {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) 54px 118px;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.interest-name {
+  font-weight: 650;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.interest-track {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+.interest-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 72%, #60a5fa));
+  transition: width 0.25s ease;
+}
+
+.interest-pct {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.interest-detail {
+  text-align: right;
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.inline-hint {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--muted);
+}
+
+.inline-hint.compact {
+  font-size: 12.5px;
+}
+
+.inline-empty {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* 少推荐长期管理 */
+.reduced-manager {
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  display: grid;
+  gap: 12px;
+}
+
+.reduced-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.reduced-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink);
+}
+
+.reduced-title h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.count-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.reduced-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.reduced-select {
+  width: 176px;
+}
+
+.reduced-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.reduced-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px 5px 12px;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.restore-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--accent-ring);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.restore-btn:hover:not(:disabled) {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+/* KPI 与足迹列表 */
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.kpi-card {
+  padding: 14px 12px;
+  border-radius: 13px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.kpi-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+}
+
+.kpi-value {
+  font-size: 22px;
+  font-weight: 800;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.kpi-label {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-weight: 550;
+}
+
+.footprint-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.footprint-box {
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.footprint-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.footprint-head h3 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.footprint-head span {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.footprint-list {
+  display: grid;
+  gap: 6px;
+}
+
+.footprint-item {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  text-decoration: none;
+  color: inherit;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.footprint-item:hover {
+  border-color: var(--accent-ring);
+  background: var(--surface-hover);
+}
+
+.footprint-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.footprint-item:hover .footprint-title {
+  color: var(--accent);
+}
+
+.footprint-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.mini-channel {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--sub);
+  font-weight: 600;
+}
+
+.mini-action {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-weight: 650;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.mini-action.collect {
+  background: rgba(217, 119, 6, 0.12);
+  color: #b45309;
+}
+
+:global(.boom-dark) .mini-action.collect {
+  background: rgba(251, 191, 36, 0.16);
+  color: #fcd34d;
+}
+
+.mini-action.both {
+  background: rgba(5, 150, 105, 0.12);
+  color: #047857;
+}
+
+:global(.boom-dark) .mini-action.both {
+  background: rgba(52, 211, 153, 0.16);
+  color: #6ee7b7;
+}
+
+/* 原有基本资料与安全面板（统一日夜主题令牌） */
 .sync-status {
   display: inline-flex;
   align-items: center;
@@ -752,19 +1494,19 @@ function switchSection(section) {
   font-weight: 600;
   padding: 5px 11px;
   border-radius: 999px;
-  background: rgba(16, 185, 129, 0.1);
-  color: #059669;
+  background: rgba(16, 185, 129, 0.12);
+  color: var(--success);
 }
 
 .sync-status > span {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #10b981;
+  background: var(--success);
 }
 
 .sync-status.pending {
-  background: rgba(245, 158, 11, 0.12);
+  background: rgba(245, 158, 11, 0.14);
   color: #d97706;
 }
 
@@ -772,12 +1514,11 @@ function switchSection(section) {
   background: #f59e0b;
 }
 
-/* 头像工作台 */
 .avatar-studio {
   display: flex;
   gap: 26px;
-  padding: 20px 28px;
-  background: rgba(255, 255, 255, 0.55);
+  padding: 20px 24px;
+  background: var(--surface-subtle);
 }
 
 .avatar-preview {
@@ -786,7 +1527,7 @@ function switchSection(section) {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  border-right: 1px solid var(--line);
+  border-right: 1px solid var(--border);
   padding-right: 24px;
 }
 
@@ -797,9 +1538,7 @@ function switchSection(section) {
 }
 
 .avatar-preview-content > .el-avatar {
-  box-shadow:
-    0 0 0 4px #ffffff,
-    0 8px 24px rgba(10, 13, 20, 0.12);
+  box-shadow: 0 0 0 4px var(--surface), var(--shadow-sm);
   font-size: 30px;
 }
 
@@ -841,7 +1580,7 @@ function switchSection(section) {
 
 .avatar-preset-list {
   display: flex;
-  gap: 18px;
+  gap: 16px;
   align-items: flex-start;
   flex-wrap: wrap;
 }
@@ -857,15 +1596,16 @@ function switchSection(section) {
   font-size: 11px;
   font-weight: 500;
   color: var(--muted);
+  cursor: pointer;
 }
 
 .preset-art {
   display: block;
-  width: 104px;
-  height: 104px;
+  width: 96px;
+  height: 96px;
   position: relative;
   border-radius: 16px;
-  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.1);
+  box-shadow: 0 0 0 1px var(--border);
   transition: box-shadow 0.18s ease, transform 0.18s ease;
 }
 
@@ -879,27 +1619,25 @@ function switchSection(section) {
 
 .avatar-preset:hover .preset-art {
   transform: translateY(-2px);
-  box-shadow: 0 8px 20px rgba(0, 102, 255, 0.15), 0 0 0 2px var(--brand);
+  box-shadow: 0 0 0 2px var(--accent);
 }
 
 .avatar-preset.selected {
-  color: var(--brand);
+  color: var(--accent);
   font-weight: 700;
 }
 
 .avatar-preset.selected .preset-art {
-  box-shadow:
-    0 0 0 3px #ffffff,
-    0 0 0 5px var(--brand);
+  box-shadow: 0 0 0 3px var(--surface), 0 0 0 5px var(--accent);
 }
 
 .preset-check {
   position: absolute;
   right: -5px;
   bottom: -5px;
-  background: var(--brand);
+  background: var(--accent);
   color: #ffffff;
-  border: 2px solid #ffffff;
+  border: 2px solid var(--surface);
   border-radius: 50%;
   width: 22px;
   height: 22px;
@@ -913,28 +1651,16 @@ function switchSection(section) {
   justify-content: center;
   align-items: center;
   gap: 7px;
-  width: 104px;
-  height: 104px;
+  width: 96px;
+  height: 96px;
   position: relative;
-  border: 1px solid rgba(0, 102, 255, 0.18);
+  border: 1px solid var(--accent-ring);
   border-radius: 16px;
-  background: var(--soft);
-  color: var(--brand);
+  background: var(--accent-soft);
+  color: var(--accent);
   font-size: 11px;
   font-weight: 600;
   transition: all 0.18s ease;
-}
-
-.avatar-more:hover .more-tile-art {
-  background: rgba(0, 102, 255, 0.12);
-  border-color: var(--brand);
-  transform: translateY(-2px);
-}
-
-.avatar-more.selected .more-tile-art {
-  box-shadow:
-    0 0 0 3px #ffffff,
-    0 0 0 5px var(--brand);
 }
 
 .upload-tile {
@@ -955,27 +1681,25 @@ function switchSection(section) {
   justify-content: center;
   align-items: center;
   gap: 6px;
-  width: 104px;
-  height: 104px;
-  border: 1.5px dashed rgba(15, 23, 42, 0.18);
-  background: rgba(255, 255, 255, 0.8);
+  width: 96px;
+  height: 96px;
+  border: 1.5px dashed var(--line-strong);
+  background: var(--surface);
   border-radius: 16px;
-  color: var(--text);
+  color: var(--sub);
   font-size: 11px;
   font-weight: 600;
   transition: all 0.18s ease;
 }
 
 .upload-tile:hover .upload-tile-art {
-  border-color: var(--brand);
-  background: var(--soft);
-  color: var(--brand);
-  transform: translateY(-2px);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
-/* 资料表单字段 */
 .profile-fields {
-  padding: 0 28px 10px;
+  padding: 0 24px 10px;
 }
 
 .account-detail {
@@ -983,7 +1707,7 @@ function switchSection(section) {
   align-items: center;
   gap: 13px;
   padding: 14px 0;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border);
   font-size: 12px;
   color: var(--muted);
 }
@@ -1005,11 +1729,7 @@ function switchSection(section) {
 .password-field-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 22px;
-}
-
-.profile-fields :deep(.el-form-item) {
-  margin-bottom: 16px;
+  gap: 20px;
 }
 
 .settings-panel :deep(.el-form-item__label) {
@@ -1022,28 +1742,20 @@ function switchSection(section) {
 }
 
 .settings-panel :deep(.el-input__wrapper) {
-  min-height: 44px;
-  background: rgba(255, 255, 255, 0.9);
-  border-radius: 11px;
-  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.1) inset;
+  min-height: 42px;
+  background: var(--surface);
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px var(--line-strong) inset;
   padding: 0 14px;
 }
 
 .settings-panel :deep(.el-input__wrapper.is-focus) {
-  box-shadow:
-    0 0 0 1.5px var(--brand) inset,
-    0 0 0 3px rgba(0, 102, 255, 0.1);
-  background: #ffffff;
+  box-shadow: 0 0 0 1.5px var(--accent) inset, 0 0 0 3px var(--accent-soft);
 }
 
 .settings-panel :deep(.el-input__inner) {
   font-size: 13px;
-}
-
-.settings-panel :deep(.el-input__count-inner) {
-  background: transparent;
-  font-size: 11px;
-  color: var(--muted);
+  color: var(--ink);
 }
 
 .field-note {
@@ -1058,9 +1770,9 @@ function switchSection(section) {
   justify-content: space-between;
   align-items: center;
   gap: 15px;
-  border-top: 1px solid var(--line);
-  padding: 16px 28px;
-  background: rgba(255, 255, 255, 0.65);
+  border-top: 1px solid var(--border);
+  padding: 14px 24px;
+  background: var(--surface-subtle);
 }
 
 .settings-savebar > span {
@@ -1077,49 +1789,30 @@ function switchSection(section) {
   gap: 10px;
 }
 
-.settings-savebar .button {
-  font-size: 12.5px;
-  padding: 9px 15px;
-}
-
-.settings-savebar :deep(.el-button),
-.security-savebar :deep(.el-button) {
-  height: 40px;
-  padding: 0 18px;
-  border-radius: 999px;
-  font-size: 12.5px;
-  font-weight: 700;
-}
-
-.settings-savebar :deep(.el-button > span),
-.security-savebar :deep(.el-button > span) {
-  gap: 8px;
-}
-
 .security-symbol {
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
-  background: var(--soft);
+  width: 38px;
+  height: 38px;
+  background: var(--accent-soft);
   border-radius: 12px;
-  color: var(--brand);
+  color: var(--accent);
 }
 
 .security-content {
-  padding: 26px 28px 28px;
+  padding: 22px 24px 24px;
 }
 
 .security-notice {
   display: flex;
   gap: 12px;
   align-items: center;
-  background: var(--soft);
-  border: 1px solid rgba(0, 102, 255, 0.14);
-  border-radius: 13px;
-  padding: 15px 18px;
-  margin-bottom: 24px;
-  color: var(--brand);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-ring);
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin-bottom: 22px;
+  color: var(--accent);
 }
 
 .security-notice strong {
@@ -1134,10 +1827,6 @@ function switchSection(section) {
   margin: 3px 0 0;
 }
 
-.security-content :deep(.el-form-item) {
-  margin-bottom: 20px;
-}
-
 .password-guidance {
   display: flex;
   align-items: center;
@@ -1150,45 +1839,44 @@ function switchSection(section) {
 .password-guidance > span {
   width: 5px;
   height: 5px;
-  background: var(--brand);
+  background: var(--accent);
   border-radius: 50%;
 }
 
 .security-savebar {
   display: flex;
   justify-content: flex-end;
-  border-top: 1px solid var(--line);
-  padding-top: 22px;
-  margin-top: 26px;
+  border-top: 1px solid var(--border);
+  padding-top: 18px;
+  margin-top: 22px;
 }
 
-.avatar-preset:disabled,
-.upload-tile:disabled {
-  opacity: 0.55;
+@media (max-width: 1020px) {
+  .settings-layout {
+    grid-template-columns: 1fr;
+  }
+  .kpi-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .footprint-columns {
+    grid-template-columns: 1fr;
+  }
 }
 
-.settings-nav > button:disabled {
-  opacity: 0.7;
-}
-
-@media (min-width: 1400px) {
-  .avatar-preset-list {
-    gap: 20px;
+@media (max-width: 640px) {
+  .interest-bar-row {
+    grid-template-columns: 76px minmax(0, 1fr) 48px;
   }
-  .preset-art,
-  .upload-tile-art,
-  .more-tile-art {
-    width: 112px;
-    height: 112px;
+  .interest-detail {
+    grid-column: 1 / -1;
+    text-align: left;
   }
-  .avatar-studio {
-    gap: 30px;
-    padding-top: 24px;
-    padding-bottom: 24px;
+  .kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .avatar-preview {
-    flex-basis: 165px;
-    padding-right: 30px;
+  .profile-field-grid,
+  .password-field-grid {
+    grid-template-columns: 1fr;
   }
 }
 </style>
