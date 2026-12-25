@@ -769,8 +769,5 @@ body:has(.discover.night,.reading-page.night){
   body:has(.reading-page){min-width:0}
   body:has(.reading-page) .site-footer{padding-right:210px;flex-wrap:wrap}
   body:has(.reading-page:not(.night)){background:#f1f5fb}
-  body:has(.reading-partner[open]) .site-footer{padding-right:calc(min(36vw,420px) + 48px)}
-  body:has(.reading-partner[open]) .reading-page{margin-left:0;width:calc(100% - min(36vw,420px) - 20px)}
-  body:has(.reading-partner[open]) .reading-layout{display:block}
-  body:has(.reading-partner[open]) .reading-aside{display:none}
+  body:has(.reading-partner[open]) .site-footer{padding-right:calc(min(408px,34vw) + 48px)}
 }

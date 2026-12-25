@@ -2,7 +2,7 @@
 import { headlineWords } from '@/utils/headline'
 import { browseMode } from '@/utils/browseMode'
 import { useCovers } from '@/composables/useCovers'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { actOnArticle, getArticleDetail, reportBrowse } from '@/api/article'
 import { listCategories } from '@/api/category'
@@ -17,7 +17,7 @@ import SourceNotice from '@/components/SourceNotice.vue'
 import { useUserStore } from '@/stores/user'
 
 const route = useRoute()
-import { night } from '@/composables/useGlass'
+import { night, channelsKey } from '@/composables/useGlass'
 import request from '@/utils/request'
 const user = useUserStore()
 const article = ref(null)
@@ -70,7 +70,11 @@ watch(richBody, (body) => {
 }, {flush:'post'})
 const loading = ref(false)
 const errorMessage = ref('')
-const categories = ref([])
+const injectedChannels = inject(channelsKey, null)
+const fallbackCategories = ref([])
+const categories = computed(() =>
+  injectedChannels ? injectedChannels.channels.value : fallbackCategories.value,
+)
 const busy = ref(false)
 const comments = ref([])
 const commentsTotal = ref(0)
@@ -209,11 +213,13 @@ watch(
 )
 
 onMounted(() => {
-  listCategories()
-    .then((response) => {
-      categories.value = response.data
-    })
-    .catch(() => {})
+  if (!injectedChannels) {
+    listCategories()
+      .then((response) => {
+        fallbackCategories.value = response.data
+      })
+      .catch(() => {})
+  }
   document.addEventListener('visibilitychange', visibilityChanged)
 })
 
@@ -296,11 +302,18 @@ onBeforeUnmount(() => {
 
         <div class="reading-bottom">
           <span class="bottom-cat">频道 · {{ categoryName }}</span>
-          <button type="button" class="bottom-like-btn" :class="{ active: article.liked }" :disabled="busy" @click="toggleAction(1)">
-            <AppIcon name="heart" :size="16" />
-            {{ article.liked ? '已点赞' : '觉得不错，点个赞' }}
-            <span v-if="article.likeCount">{{ article.likeCount }}</span>
-          </button>
+          <div class="bottom-action-group">
+            <button type="button" class="bottom-like-btn" :class="{ active: article.liked }" :disabled="busy" @click="toggleAction(1)">
+              <AppIcon name="heart" :size="16" />
+              {{ article.liked ? '已点赞' : '点赞' }}
+              <span v-if="article.likeCount">{{ article.likeCount }}</span>
+            </button>
+            <button type="button" class="bottom-like-btn" :class="{ active: article.collected }" :disabled="busy" @click="toggleAction(2)">
+              <AppIcon name="bookmark" :size="16" />
+              {{ article.collected ? '已收藏' : '收藏' }}
+              <span v-if="article.collectCount">{{ article.collectCount }}</span>
+            </button>
+          </div>
         </div>
 
         <section class="reading-comments" aria-label="社区评论区">
@@ -694,6 +707,12 @@ onBeforeUnmount(() => {
 .bottom-cat {
   font-size: 13px;
   color: var(--muted);
+}
+
+.bottom-action-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .bottom-like-btn {

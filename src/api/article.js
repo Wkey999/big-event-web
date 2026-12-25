@@ -4,7 +4,7 @@ import request from '@/utils/request'
 export const listArticles = (params) => request.get('/article/list', { params })
 export const listMyArticles = (params) => request.get('/article/mine', { params })
 
-export const searchArticles = (params) => request.get('/article/search', { params })
+export const searchArticles = (params) => request.get('/article/search', { params, timeout: 30000 })
 
 export const askArticle = (question, mode, aiConfig = null) => request.post('/article/ask', { question, mode, aiConfig }, { timeout: 140000, silent: true })
 

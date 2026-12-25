@@ -17,6 +17,7 @@ import {
   Sun,
   Menu,
   Trophy,
+  Newspaper,
   PenLine,
   Sparkles,
   ChevronRight,
@@ -217,6 +218,16 @@ function go(target) {
             >
               <Trophy class="nav-icon" />
               <span class="nav-text">AI 评测榜</span>
+            </button>
+            <button
+              type="button"
+              class="nav-item"
+              :class="{ active: route.name === 'digest' }"
+              title="社区周报"
+              @click="go('/digest')"
+            >
+              <Newspaper class="nav-icon" />
+              <span class="nav-text">社区周报</span>
             </button>
             <button
               v-if="features.assistantEnabled"

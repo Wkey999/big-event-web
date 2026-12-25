@@ -26,6 +26,7 @@ import { scoped, preferencePath, changePreference } from '@/api/partner'
 import { useUserStore } from '@/stores/user'
 import { useFeed } from '@/composables/useFeed'
 import { useVoice } from '@/composables/useVoice'
+import { resolveRecommendationSignal } from '@/utils/recommendationSignal'
 import PartnerSwitch from '@/components/PartnerSwitch.vue'
 import InterestOverview from '@/components/InterestOverview.vue'
 import AiBriefingCard from '@/components/AiBriefingCard.vue'
@@ -192,6 +193,7 @@ watch(stateKey, () => {
 
 const source = (a) => a.sourceName || a.authorNickname || '社区作者'
 const shortDate = (a) => String(a.createTime || '').slice(5, 10)
+const recSignal = (a) => (mode.value === 'recommend' ? resolveRecommendationSignal(a) : null)
 const busyActions = ref(new Set())
 
 async function react(a, type) {
@@ -491,6 +493,9 @@ onBeforeUnmount(() => window.removeEventListener('click', dismiss))
           <div class="copy">
             <div v-if="!a.cover || list" class="plain-kicker">
               <span class="kicker-pill">{{ names[a.categoryId] || '社区分享' }}</span>
+              <span v-if="recSignal(a)" class="signal-badge" :class="'sig-' + recSignal(a).tone">
+                {{ recSignal(a).label }}
+              </span>
               <span v-if="mode === 'recommend' && a.recommendationReason" class="reason-pill">
                 {{ a.recommendationReason }}
               </span>
@@ -499,12 +504,17 @@ onBeforeUnmount(() => window.removeEventListener('click', dismiss))
             <strong class="card-title" :title="title(a)">{{ title(a) }}</strong>
 
             <p v-if="(list || !a.cover) && a.summary" class="excerpt">{{ a.summary }}</p>
-            <p
-              v-else-if="!list && a.cover && mode === 'recommend' && a.recommendationReason"
-              class="card-reason"
+            <div
+              v-else-if="!list && a.cover && mode === 'recommend' && (recSignal(a) || a.recommendationReason)"
+              class="card-reason-row"
             >
-              {{ a.recommendationReason }}
-            </p>
+              <span v-if="recSignal(a)" class="signal-badge" :class="'sig-' + recSignal(a).tone">
+                {{ recSignal(a).label }}
+              </span>
+              <span v-if="a.recommendationReason" class="card-reason-text">
+                {{ a.recommendationReason }}
+              </span>
+            </div>
           </div>
         </RouterLink>
 
@@ -1402,13 +1412,84 @@ onBeforeUnmount(() => window.removeEventListener('click', dismiss))
   overflow: hidden;
 }
 
-.card-reason {
-  margin: 7px 0 0;
+.card-reason-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  min-width: 0;
+}
+
+.card-reason-text {
   font-size: 12px;
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
+}
+
+.signal-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 1.5px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.45;
+  letter-spacing: 0.01em;
+  border: 1px solid transparent;
+}
+
+.signal-badge.sig-interest,
+.signal-badge.sig-profile {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent-ring);
+}
+
+.signal-badge.sig-semantic {
+  background: rgba(99, 102, 241, 0.11);
+  color: #4f46e5;
+  border-color: rgba(99, 102, 241, 0.22);
+}
+
+:global(.boom-dark) .signal-badge.sig-semantic {
+  background: rgba(129, 140, 248, 0.16);
+  color: #a5b4fc;
+  border-color: rgba(129, 140, 248, 0.28);
+}
+
+.signal-badge.sig-popular {
+  background: rgba(217, 119, 6, 0.11);
+  color: #b45309;
+  border-color: rgba(217, 119, 6, 0.22);
+}
+
+:global(.boom-dark) .signal-badge.sig-popular {
+  background: rgba(251, 191, 36, 0.14);
+  color: #fcd34d;
+  border-color: rgba(251, 191, 36, 0.28);
+}
+
+.signal-badge.sig-original {
+  background: rgba(5, 150, 105, 0.11);
+  color: #047857;
+  border-color: rgba(5, 150, 105, 0.22);
+}
+
+:global(.boom-dark) .signal-badge.sig-original {
+  background: rgba(52, 211, 153, 0.14);
+  color: #6ee7b7;
+  border-color: rgba(52, 211, 153, 0.28);
+}
+
+.signal-badge.sig-explore,
+.signal-badge.sig-muted {
+  background: var(--surface-subtle);
+  color: var(--sub);
+  border-color: var(--border);
 }
 
 /* Card Footer — clean flex row, zero overlap */

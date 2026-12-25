@@ -1,28 +1,5 @@
-/* Shared material tokens. The editor canvas and external game keep their own palette. */
-:root {
-  --page:#eaf1fc; --brand:#2469dc; --brand-dark:#1655ba; --ink:#142239;
-  --muted:#496280; --glass-bg:#ffffffa8; --glass-bg-strong:#ffffffd9;
-  --glass-bg-subtle:#fff8; --line:#35557720; --soft:#417ef017;
-  --glass-shadow:inset 0 1px 1px white,0 8px 30px #22447712;
-  --glass-border:1px solid #ffffffa6; --radius:18px; --radius-lg:24px;
-  --sky:radial-gradient(ellipse at 10% 20%,#bddcff,transparent 60%),radial-gradient(ellipse at 90% 80%,#cbcfff99,transparent 65%);
-}
-:root.boom-dark {
-  color-scheme:dark;
-  --ink:#f4f7ff; --ink-soft:#e1e9fa; --text:#d2deef; --muted:#b4c3da;
-  --brand:#94c2ff; --brand-dark:#b1d1ff; --brand-light:#1f3860;
-  --paper:#172538c9; --paper-solid:#19263b; --page:#0a101e; --soft:#4a8de922;
-  --line:#e5f1ff20; --line-strong:#d4e5ff45;--soft-ink:#eaf2ff0f;
-  --glass-bg:#18263bd4; --glass-bg-strong:#19263bf5; --glass-bg-subtle:#21334eaa;
-  --glass-border:1px solid #c2dcff2b; --glass-outline:1px solid #bfd7ff19;
-  --glass-shadow:inset 0 1px 1px #ffffff29,0 8px 32px #030b2229;
-  --glass-shadow-hover:0 10px 28px #040b2438,inset 0 1px 1px #ffffff40;
-  --sky:radial-gradient(ellipse at 12% 13%,#155bc44f,transparent 60%),radial-gradient(ellipse at 94% 80%,#41389b48,transparent 60%);
-  --el-color-primary:#5895ff;--el-bg-color:#152237;--el-bg-color-overlay:#19263b;
-  --el-fill-color-blank:#172337;--el-text-color-primary:var(--ink);--el-text-color-regular:var(--text);
-  --el-text-color-secondary:var(--muted);--el-border-color:var(--line-strong);--el-border-color-light:var(--line);
-  --el-fill-color-light:#263853;--el-color-primary-light-9:#203b68;--el-color-primary-light-7:#31517f;
-}
+/* Shared layout & component compatibility rules.
+ * Light/dark theme tokens (:root and :root.boom-dark) live solely in desktop-theme.css. */
 html body{min-width:0;background:var(--sky),var(--page);background-attachment:fixed}
 .boom-frame .route-view {min-width:0;max-width:100%;padding:4px 0;color:var(--ink)}
 html body :is(.surface,.admin-sidebar,.admin-heading,.auth-panel,.el-dialog,.el-drawer,.admin-app .el-card){
@@ -41,7 +18,7 @@ html body .auth-art{background:linear-gradient(0deg,#061331aa,#07112320),url('/e
 .auth-art>*{visibility:hidden}
 html body .auth-intro h1{font-size:clamp(38px,4vw,62px)}
 html body :is(.auth-page,.admin-app,.route-view) .eyebrow{display:none}
-html body :is(.button-primary,.el-button--primary,.auth-page button[type=submit]){background:#266dea;border-color:#4d8fff;color:white;border-radius:20px}
+html body :is(.button-primary,.el-button--primary,.auth-page button[type=submit]){background:var(--btn-primary,#2563eb);border-color:var(--btn-primary,#2563eb);color:white;border-radius:20px}
 html body :is(.button-secondary,.el-input__wrapper,.el-select__wrapper){border-radius:14px}
 html body :is(.profile-page,.search-page,.workspace-page,.settings-page,.reading-page,.document-page,.leaderboard-page,.ask-workspace){min-width:0;max-width:100%}
 html body .route-view .leaderboard-hero{padding:24px 28px}
@@ -159,12 +136,5 @@ html body .route-view :is(.ask-heading,.page-heading) h1{font-size:clamp(23px,2.
  html body .el-dialog{max-width:96vw}
 }
 
-html.boom-dark body :is(.partner-fab,.reading-partner){--bg:#15263c;--fg:#edf4ff;--soft:#253d5e;--accent:#a7cbff}
-html:not(.boom-dark) body :is(.partner-fab,.reading-partner){--bg:#fff;--fg:#162c4a;--soft:#eef5ff;--accent:#174fae}
 html body .reading-partner{box-shadow:var(--glass-shadow);border:var(--glass-border)}
-@media(min-width:921px){
- html body:has(.reading-partner[open]) .route-view .reading-page{margin-inline:0 auto;width:calc(100% - min(36vw,420px) - 20px)}
- html body:has(.reading-partner[open]) .route-view .reading-layout{display:block}
- html body:has(.reading-partner[open]) .route-view .reading-aside{display:none}
-}
 @media(max-width:740px){.el-table .el-table__cell.el-table-fixed-column--right{position:static!important}}

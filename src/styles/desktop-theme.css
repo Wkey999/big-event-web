@@ -31,6 +31,8 @@
 
   --accent: #2563eb;
   --accent-hover: #1d4ed8;
+  --btn-primary: #2563eb;
+  --btn-primary-hover: #1d4ed8;
   --accent-soft: rgba(37, 99, 235, 0.09);
   --accent-ring: rgba(37, 99, 235, 0.24);
   --brand: #2563eb;
@@ -39,6 +41,8 @@
   --tint: rgba(37, 99, 235, 0.09);
   --soft: rgba(37, 99, 235, 0.08);
   --soft-ink: rgba(15, 23, 42, 0.045);
+  --radius: 18px;
+  --radius-lg: 24px;
 
   --danger: #e11d48;
   --success: #059669;
@@ -97,6 +101,8 @@
 
   --accent: #5b9bff;
   --accent-hover: #7bb0ff;
+  --btn-primary: #3b82f6;
+  --btn-primary-hover: #2563eb;
   --accent-soft: rgba(91, 155, 255, 0.14);
   --accent-ring: rgba(91, 155, 255, 0.32);
   --brand: #5b9bff;
@@ -133,6 +139,8 @@
   --el-text-color-secondary: #8b9bb4;
   --el-border-color: rgba(148, 163, 184, 0.20);
   --el-border-color-light: rgba(148, 163, 184, 0.12);
+  --el-color-primary-light-9: #203b68;
+  --el-color-primary-light-7: #31517f;
 }
 
 html,
@@ -208,16 +216,16 @@ html body .el-dropdown-menu__item:hover {
 }
 
 #app :is(.route-view, .admin-main) :is(.button-primary, .button-electric, .button-electric-cta, .el-button--primary:not(.is-link)) {
-  background: #2563eb;
-  border-color: #2563eb;
+  background: var(--btn-primary);
+  border-color: var(--btn-primary);
   color: #ffffff;
   border-radius: 10px;
-  box-shadow: 0 1px 2px rgba(37, 99, 235, 0.24);
+  box-shadow: 0 1px 2px var(--accent-ring);
 }
 
 #app :is(.route-view, .admin-main) :is(.button-primary, .el-button--primary:not(.is-link)):hover {
-  background: #1d4ed8;
-  border-color: #1d4ed8;
+  background: var(--btn-primary-hover);
+  border-color: var(--btn-primary-hover);
 }
 
 /* Admin workspace polish */
@@ -346,16 +354,59 @@ html.boom-dark body .composer-dialog .composer-editor [data-slate-editor] {
   color: var(--ink);
 }
 
-/* Reading partner open state: shift article left cleanly so partner drawer never covers text */
+/* Reading partner open state: shift article left cleanly and convert right rail into a compact top strip so author, like, and collect stay visible & clickable */
 @media (min-width: 921px) {
   html body:has(.reading-partner[open]) .route-view .reading-page {
     margin-inline: 0 auto;
-    width: calc(100% - min(392px, 34vw) - 24px);
+    width: calc(100% - min(408px, 34vw) - 24px);
   }
   html body:has(.reading-partner[open]) .route-view .reading-layout {
-    display: block;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
   }
   html body:has(.reading-partner[open]) .route-view .reading-aside {
+    order: -1;
+    position: static;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  html body:has(.reading-partner[open]) .route-view .reading-aside .author-card {
+    flex: 1;
+    min-width: 0;
+    padding: 10px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  html body:has(.reading-partner[open]) .route-view .reading-aside .author-card .aside-label {
+    display: none;
+  }
+  html body:has(.reading-partner[open]) .route-view .reading-aside .author-card .aside-link {
+    margin-top: 0;
+    width: auto;
+    padding: 0 12px;
+    flex-shrink: 0;
+  }
+  html body:has(.reading-partner[open]) .route-view .reading-aside .reading-actions {
+    flex-shrink: 0;
+    padding: 6px 10px;
+    gap: 6px;
+  }
+  html body:has(.reading-partner[open]) .route-view .reading-aside .reading-actions button {
+    flex-direction: row;
+    padding: 7px 12px;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  html body:has(.reading-partner[open]) .route-view .reading-aside .reading-actions .action-divider {
+    height: 22px;
+  }
+  html body:has(.reading-partner[open]) .route-view .reading-aside .reading-ai {
     display: none;
   }
 }
